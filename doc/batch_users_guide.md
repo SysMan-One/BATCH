@@ -1802,6 +1802,18 @@ string, `!UL` or `!SL` for a number, `!8XL` for a hexadecimal value - marks wher
 
     *User action:* The controller writes short lines to `queues.dat`; a long one was edited by hand or damaged. The first 95 characters are read and the rest of the line is skipped. A field may have been cut, so the queue is restored paused. Correct the line, then resume the queue with BATCH QUEUE name /RESUME.
 
+**QUENOSAVE**, warning
+
+    !AZ could not be read whole and is not written over; changes of the queues are not kept until it is
+
+    *User action:* At start the controller could not open `queues.dat` or a read of it failed (an IOERR or OPENIN message comes first). The queues after the failure are not known to this run, so the file is not written over: that would lose them. The controller tries to read the file again at every change. Until it can, a pause, a resume or a new limit is not kept across a restart. Check the disk and the file. When the file reads again you see QUEREREAD. If the file is damaged for good, correct it or delete it; a deleted file is written anew at the next change.
+
+**QUEREREAD**, informational
+
+    !AZ is read whole now or is gone, the states of the queues are saved
+
+    *User action:* None. The file that could not be read at start reads now, or was deleted. The queues known only to the file are added as it records them. A queue whose line was not read at start takes from the line what it would have taken then (a queue made only for waiting entries takes its limit and pause, a queue named in `/QUEUE` its pause), unless it was paused or resumed meanwhile. From now on changes are saved again.
+
 **MAXPARM**, warning
 
     more than !SL parameters, the excess were discarded

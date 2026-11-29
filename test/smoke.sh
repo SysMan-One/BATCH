@@ -1,8 +1,8 @@
 #!/bin/bash
 #++
 #  MODULE:		SMOKE.SH
-#  IDENT:		X.02-03ECO01
-#  REV:			02.03.01
+#  IDENT:		X.02-03ECO02
+#  REV:			02.03.02
 #
 #  FACILITY:		BATCH
 #
@@ -125,6 +125,16 @@
 #					1-4294967295 acts on the entries there are and ends at once, and a range
 #					that holds none is NOENTRANGE (48-109). The User's Guides are to speak of
 #					NOENTRANGE and QUELINELONG.
+#
+#	29-NOV-2026	RRL	X.02-03ECO02 Checks of the save of queues.dat (TheWorks todo of 29-NOV-2026): a save
+#					that cannot open queues.tmp, and one whose write fails half way, leave
+#					queues.dat as it was and no queues.tmp behind; a queues.dat a failed read
+#					cut short at start is not written over until it reads whole; a cut name
+#					adds no queue; a queue made up for orphans takes its line once read, and
+#					a known queue paused by a line cut in a field gets its pause back. The
+#					last three take the fault module, the fourth argument, and are passed
+#					over without it. The User's Guides are to speak of QUENOSAVE and
+#					QUEREREAD.
 #--
 #
 
@@ -138,6 +148,12 @@ g_batchd="${2:?the specification of the BATCHD image is required}"
 #  test run by hand needs only the two images.
 #
 g_srcdir="${3:-.}"
+
+#
+#  The module that makes a read or a write of queues.dat fail, preloaded into a job controller of
+#  its own. Optional as well: without it the checks that need it are passed over.
+#
+g_fault="${4:-}"
 
 g_root="$(mktemp -d /tmp/batch-smoke.XXXXXX)"
 g_pid=""
@@ -1309,6 +1325,180 @@ wait "${l_spid}" 2>/dev/null
 	&& [ "${l_nsts}" != "0" ] && grep -q "NOENTRANGE, no queue entry lies within 10-20" "${g_root}/qsrun/none.txt" \
 	&& [ "${l_osts}" != "0" ] && grep -q "NOSUCHENT" "${g_root}/qsrun/one.txt"
 l_check $? "a range of entries acts on the entries there are, and one that holds none is NOENTRANGE"
+
+
+#
+#  queues.dat is written as the journal is: to queues.tmp, flushed and renamed over it. Written in
+#  place, truncated first, a save that failed half way - a full disk, a crash - left it cut short,
+#  and a last line cut within its paused flag brought a paused queue back open. A save that fails
+#  now leaves the old file whole and no temporary file behind.
+#
+#  l_qs_start root [variable=value ...] - starts a job controller of its own on the root, with the
+#  environment given, and waits for its socket; the process is l_qspid.
+#
+l_qs_start ()
+{
+	local l_r="$1" l_n=0
+
+	shift
+	env "$@" "${g_batchd}" /FOREGROUND "/ROOT=${l_r}" >"${l_r}/log.txt" 2>&1 &
+	l_qspid=$!
+
+	while [ "${l_n}" -lt 50 ] ; do
+		[ -S "${l_r}/batch.sock" ] && return 0
+		l_n=`expr ${l_n} + 1`
+		sleep 0.1
+	done
+
+	return 1
+}
+
+#
+#  l_qs_wait file pattern - waits up to five seconds for a pattern to appear in a file.
+#
+l_qs_wait ()
+{
+	local l_n=0
+
+	while [ "${l_n}" -lt 50 ] ; do
+		grep -q "$2" "$1" 2>/dev/null && return 0
+		l_n=`expr ${l_n} + 1`
+		sleep 0.1
+	done
+
+	return 1
+}
+
+l_qs_stop ()
+{
+	kill "${l_qspid}" 2>/dev/null
+	wait "${l_qspid}" 2>/dev/null
+}
+
+#
+#  A queues.tmp that cannot be opened for writing - a directory here, which no user may open so,
+#  root included: the save is refused, queues.dat is not touched, the journal is still written.
+#
+g_qs="${g_root}/qtrun"
+mkdir -p "${g_qs}/queues.tmp"
+printf 'slow 2 1\nfast 3 0\n' > "${g_qs}/queues.dat"
+cp "${g_qs}/queues.dat" "${g_qs}/queues.orig"
+
+l_qs_start "${g_qs}"
+BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+l_qs_wait "${g_qs}/log.txt" "OPENOUT.*queues.tmp"
+l_sts=$?
+l_qs_stop
+
+[ "${l_sts}" = "0" ] && cmp -s "${g_qs}/queues.dat" "${g_qs}/queues.orig" && [ -s "${g_qs}/journal.dat" ]
+l_check $? "a save of queues.dat that cannot open queues.tmp leaves queues.dat as it was"
+
+if [ -n "${g_fault}" ] && [ -f "${g_fault}" ] ; then
+	#
+	#  A write that fails half way: cut short at byte 10, then ENOSPC, while the flag file exists.
+	#  queues.dat stays as it was and queues.tmp is gone; once the disk "has room" again the next
+	#  save goes through and keeps what the file held.
+	#
+	g_qs="${g_root}/qwrun"
+	mkdir -p "${g_qs}"
+	printf 'slow 2 1\nfast 3 0\n' > "${g_qs}/queues.dat"
+	cp "${g_qs}/queues.dat" "${g_qs}/queues.orig"
+	touch "${g_qs}/fault.flag"
+
+	l_qs_start "${g_qs}" LD_PRELOAD="${g_fault}" BATCH_FAULT_FLAG="${g_qs}/fault.flag" BATCH_FAULT_WRITE=10 \
+		ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}verify_asan_link_order=0"
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/log.txt" "WRITEERR.*queues.tmp"
+	l_sts=$?
+
+	cmp -s "${g_qs}/queues.dat" "${g_qs}/queues.orig" && [ ! -e "${g_qs}/queues.tmp" ]
+	l_kept=$?
+
+	rm -f "${g_qs}/fault.flag"
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/queues.dat" '^SYS\$BATCH '
+	l_qs_stop
+
+	[ "${l_sts}" = "0" ] && [ "${l_kept}" = "0" ] && grep -q "^slow 2 1$" "${g_qs}/queues.dat" \
+		&& grep -q "^fast 3 0$" "${g_qs}/queues.dat" && [ ! -e "${g_qs}/queues.tmp" ] \
+		&& ! cmp -s "${g_qs}/queues.dat" "${g_qs}/queues.orig"
+	l_check $? "a save of queues.dat whose write fails half way leaves queues.dat whole, the next one goes through"
+
+	#
+	#  A read of queues.dat that fails at start within the name of queue "late", while the flag
+	#  file exists. The queues before it are restored; the cut line ("la") adds no queue; "late"
+	#  holds an entry, so it is made up paused with the default limit; "tail" is not known. The
+	#  file is not written over with the part that was read (QUENOSAVE); once it reads whole
+	#  (QUEREREAD) "tail" is added and "late" takes its limit and open state from its line, and
+	#  the next save keeps them.
+	#
+	g_qs="${g_root}/qrrun"
+	mkdir -p "${g_qs}"
+	printf 'slow 2 1\nfast 3 0\nlate 4 0\ntail 5 1\n' > "${g_qs}/queues.dat"
+
+	l_qs_start "${g_qs}"
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD /QUEUE=late >/dev/null 2>&1
+	l_qs_stop
+
+	cp "${g_qs}/queues.dat" "${g_qs}/queues.orig"
+	l_off=`grep -b '^late ' "${g_qs}/queues.dat" | cut -d: -f1`
+	l_off=`expr ${l_off:-0} + 2`
+	touch "${g_qs}/fault.flag"
+
+	l_qs_start "${g_qs}" LD_PRELOAD="${g_fault}" BATCH_FAULT_FLAG="${g_qs}/fault.flag" BATCH_FAULT_READ="${l_off}" \
+		ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}verify_asan_link_order=0"
+	BATCH_ROOT="${g_qs}" "${g_batch}" show /queues >"${g_qs}/before.txt" 2>&1
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/log.txt" "QUENOSAVE"
+	l_sts=$?
+
+	cmp -s "${g_qs}/queues.dat" "${g_qs}/queues.orig"
+	l_kept=$?
+
+	rm -f "${g_qs}/fault.flag"
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/log.txt" "QUEREREAD"
+	l_qs_wait "${g_qs}/queues.dat" '^late 4 0$'
+	BATCH_ROOT="${g_qs}" "${g_batch}" show /queues >"${g_qs}/after.txt" 2>&1
+	l_qs_stop
+
+	[ "${l_sts}" = "0" ] && [ "${l_kept}" = "0" ] && grep -q "IOERR" "${g_qs}/log.txt" \
+		&& grep -q "^ fast " "${g_qs}/before.txt" && grep -q "^ late .* paused$" "${g_qs}/before.txt" \
+		&& ! grep -q "^ tail " "${g_qs}/before.txt" && ! grep -q "^ la " "${g_qs}/before.txt" \
+		&& grep -q "^slow 2 1$" "${g_qs}/queues.dat" && grep -q "^fast 3 0$" "${g_qs}/queues.dat" \
+		&& grep -q "^late 4 0$" "${g_qs}/queues.dat" && grep -q "^tail 5 1$" "${g_qs}/queues.dat" \
+		&& ! grep -q "^la " "${g_qs}/queues.dat" \
+		&& grep -q "^ late  *4 .* open$" "${g_qs}/after.txt" && grep -q "^ tail  *5 .* paused$" "${g_qs}/after.txt"
+	l_check $? "a queues.dat a failed read cut short is not written over, and keeps its queues once it reads whole"
+
+	#
+	#  A read that fails within a field of a queue the table holds - the default queue, its limit
+	#  cut: the queue is paused in doubt, and gets its pause back from its line once the file reads
+	#  whole; a forced pause is not written there for good.
+	#
+	g_qs="${g_root}/qfrun"
+	mkdir -p "${g_qs}"
+	printf 'SYS$BATCH 16 0\nslow 2 1\ntail 5 1\n' > "${g_qs}/queues.dat"
+	touch "${g_qs}/fault.flag"
+
+	l_qs_start "${g_qs}" LD_PRELOAD="${g_fault}" BATCH_FAULT_FLAG="${g_qs}/fault.flag" BATCH_FAULT_READ=11 \
+		ASAN_OPTIONS="${ASAN_OPTIONS:+${ASAN_OPTIONS}:}verify_asan_link_order=0"
+	BATCH_ROOT="${g_qs}" "${g_batch}" show /queues >"${g_qs}/before.txt" 2>&1
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/log.txt" "QUENOSAVE"
+	rm -f "${g_qs}/fault.flag"
+	BATCH_ROOT="${g_qs}" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD >/dev/null 2>&1
+	l_qs_wait "${g_qs}/log.txt" "QUEREREAD"
+	l_qs_wait "${g_qs}/queues.dat" '^tail 5 1$'
+	BATCH_ROOT="${g_qs}" "${g_batch}" show /queues >"${g_qs}/after.txt" 2>&1
+	l_qs_stop
+
+	grep -q '^ SYS\$BATCH .* paused$' "${g_qs}/before.txt" && grep -q '^SYS\$BATCH [0-9]* 0$' "${g_qs}/queues.dat" \
+		&& grep -q '^ SYS\$BATCH .* open$' "${g_qs}/after.txt" && grep -q "^slow 2 1$" "${g_qs}/queues.dat"
+	l_check $? "a known queue a failed read cut within a field is paused in doubt and gets its pause back"
+else
+	echo "%BATCH-I-SMOKE, no fault module, the checks of a failed read and write of queues.dat are passed over"
+fi
 
 
 #

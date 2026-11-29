@@ -497,7 +497,16 @@ s'arrêter là serait la perte des quatre-vingt-dix-neuf autres.
 
 L'écriture va dans `journal.tmp`, renommé par-dessus `journal.dat`. Le renommage est atomique au sein
 d'un système de fichiers ; le journal n'est donc jamais vu à demi écrit. `fsync` précède le
-renommage, ce qui rend la durabilité réelle et l'écriture coûteuse : voir l'annexe A.
+renommage, ce qui rend la durabilité réelle et l'écriture coûteuse : voir l'annexe A. Le répertoire
+est vidé après le renommage, pour que le nouveau nom lui-même survive à une panne.
+
+`queues.dat`, les limites et les suspensions des files, s'écrit de la même façon, par `queues.tmp`
+(`s_batchd$file_open` et `s_batchd$file_commit` servent les deux fichiers). Une écriture qui échoue
+supprime le fichier temporaire et laisse l'ancienne copie entière. Un `queues.dat` qui n'a pu être
+ouvert ou lu jusqu'au bout au démarrage n'est pas réécrit avec la partie lue : chaque sauvegarde le
+relit, ajoute les files qu'il est seul à connaître (une file dont la ligne suivait l'échec reçoit ce
+qu'elle aurait reçu au démarrage), et ne l'écrit qu'une fois lu en entier
+(QUENOSAVE jusque-là, QUEREREAD ensuite).
 
 ---
 

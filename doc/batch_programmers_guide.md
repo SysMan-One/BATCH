@@ -460,7 +460,16 @@ in `batchjrn.h`. Adding a field to `BATCH$JOB` now means adding a tag beside it,
 
 The write goes to `journal.tmp` and is renamed over `journal.dat`. The rename is atomic within one
 file system, so the journal is never seen half-written. `fsync` precedes the rename, which is what
-makes the durability real and what makes the write expensive: see Appendix A.
+makes the durability real and what makes the write expensive: see Appendix A. The directory is
+flushed after the rename, so that the new name itself survives a crash.
+
+`queues.dat`, the limits and pauses of the queues, is written the same way, through `queues.tmp`
+(`s_batchd$file_open` and `s_batchd$file_commit` serve both files). A failed write removes the
+temporary file and leaves the old copy whole. A `queues.dat` that could not be opened or read to
+its end at start is not written over with the part that was read: every save reads it again,
+adds the queues only the file knows (and gives a queue whose line lay past the failure what it
+would have taken at start), and writes it once it reads whole (QUENOSAVE until then,
+QUEREREAD when it does).
 
 ---
 

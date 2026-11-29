@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHD.C
-**  IDENT:		X.02-03ECO01
-**  REV:		02.03.01
+**  IDENT:		X.02-03ECO02
+**  REV:		02.03.02
 **
 **  FACILITY:		BATCH
 **
@@ -305,6 +305,23 @@
 **				The file is read before the journal is opened, not after its header was read
 **				(TheWorks 48-111): with no journal, or one that cannot be read, every recorded
 **				pause and limit was lost at start, and then overwritten by the next save.
+**
+**	29-NOV-2026	RRL	X.02-03ECO02 S_BATCHD$QUE_SAVE wrote queues.dat in place, truncated first, with no
+**				fsync (TheWorks todo of 29-NOV-2026): a crash or a failed write in the middle
+**				left a file cut short, and a cut last line brought a paused queue back open or
+**				under a cut name. It is now written as the journal is, to queues.tmp beside it,
+**				synced and renamed over queues.dat; the two share S_BATCHD$FILE_OPEN and
+**				S_BATCHD$FILE_COMMIT, which also check fsync(2) and close(2), remove the
+**				temporary file on every failure, and sync the directory after the rename. A
+**				queues.dat that S_BATCHD$QUE_LOAD could not open or read to its end is no
+**				longer overwritten with the part that was read: every save reads it again,
+**				adding the queues only it knows, and writes it only once it reads whole
+**				(BATCH$_QUENOSAVE while it does not, BATCH$_QUEREREAD when it does again). A
+**				queue whose line lay past the failure takes from it, when it is read, what it
+**				would have taken at start (qe_guess): the limit and pause of one made up for
+**				orphaned entries, the pause of one the command line named - unless paused or
+**				resumed meanwhile. A line a failed read ended no longer adds a queue: its
+**				name may be cut ("late" read as "lat"); it only keeps a known queue paused.
 **--
 */
 
@@ -345,12 +362,13 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHD"
-#define	__IDENT__	"X.02-03ECO01"
-#define	__REV__		"02.03.01"
+#define	__IDENT__	"X.02-03ECO02"
+#define	__REV__		"02.03.02"
 
 #define	BATCHD$K_JRNNAME	"journal.dat"		/* File name of the queue journal 					*/
 #define	BATCHD$K_QUENAME	"queues.dat"		/* File the states of the queues are kept in 				*/
 #define	BATCHD$K_JRNTMP		"journal.tmp"		/* File name of the temporary journal 					*/
+#define	BATCHD$K_QUETMP		"queues.tmp"		/* File name of the temporary file of the queue states		*/
 #define	BATCHD$K_INUSETRY	20			/* Attempts to reach a controller before it is believed gone	*/
 #define	BATCHD$K_INUSEWAIT	100000			/* Pause between those attempts, microseconds			*/
 #define	BATCHD$K_LOGDIR		"log"			/* Name of the job log subdirectory 					*/
@@ -473,10 +491,21 @@ typedef struct batchd_queue_t {
 	char		qe_name [BATCH$K_QUESZ];		/* Name, as it is written			*/
 	int		qe_joblim;				/* Jobs of this queue that may execute at once	*/
 	int		qe_paused;				/* Non-zero: nothing of it is started		*/
+	int		qe_guess;				/* While queues.dat is not read whole: 1 - made
+								   up for orphans, its line is to give limit and
+								   pause; 2 - named on the command line and not
+								   met in the part read, its line is to give
+								   the pause; 0 - nothing is to be taken	*/
 } BATCHD$QUEUE;
 
 static	BATCHD$QUEUE	g_queues [BATCH$K_MAXQUE];
 static	int		g_quecnt	= 0;
+/*
+**  Whether queues.dat was read to its end: 0 - it was (or there was none); 1 - an open or a read of
+**  it failed, and nothing was said yet of the saves that are withheld; 2 - and that was said. While
+**  it is not 0, the part that was read is not written over the whole: see S_BATCHD$QUE_SAVE.
+*/
+static	int		g_quepart	= 0;
 static	char		g_lcorestr [BATCH$K_CPUSZ] = {0};	/* The pool as it was written			*/
 static	long long	g_stime		= 0;			/* Time this controller started			*/
 static	int		g_logkeep	= BATCHD$K_LOGKEEP; /* Days a job log left behind is kept */
@@ -753,36 +782,202 @@ BATCHD$JOBENT *	l_ent;
 /*
 **++
 **  FUNCTIONAL DESCRIPTION:
+**	Opens the temporary file a file of the controller is written to before it is renamed over the
+**	previous copy, both in the root directory. What was there under the temporary name - left by a
+**	save a crash interrupted - is truncated.
+**
+**  INPUT PARAMETERS:
+**	a_tmpname	- name of the temporary file, not NULL.
+**	a_finname	- name of the file it is to replace, not NULL.
+**	a_mode		- permissions of a file that is created.
+**
+**  OUTPUT PARAMETERS:
+**	a_tmp		- receives the specification of the temporary file, BATCH$K_PATHSZ bytes.
+**	a_fin		- receives the specification of the file to replace, BATCH$K_PATHSZ bytes.
+**	a_fd		- receives the descriptor, open for writing, or -1.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, BATCH$_BUFOVF or BATCH$_OPENOUT (reported).
+**--
+*/
+static	int	s_batchd$file_open (
+			const char *	a_tmpname,
+			const char *	a_finname,
+			mode_t		a_mode,
+			char *		a_tmp,
+			char *		a_fin,
+			int *		a_fd
+			)
+{
+	*a_fd = -1;
+
+	if ( $IS_FAILURE(util$mkfspec(a_tmp, BATCH$K_PATHSZ, "!AZ/!AZ",
+				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) a_tmpname }, 2)) )
+		return	BATCH$_BUFOVF;
+
+	if ( $IS_FAILURE(util$mkfspec(a_fin, BATCH$K_PATHSZ, "!AZ/!AZ",
+				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) a_finname }, 2)) )
+		return	BATCH$_BUFOVF;
+
+	if ( 0 > (*a_fd = open(a_tmp, O_WRONLY | O_CREAT | O_TRUNC, a_mode)) )
+		return	$PUTMSG_FAO(BATCH$_OPENOUT, a_tmp, *a_fd, errno, strerror(errno));
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Completes the write of a file opened by S_BATCHD$FILE_OPEN: the temporary file is flushed to the
+**	medium, closed and renamed over the previous copy, and the directory is flushed so that the
+**	rename itself survives a crash. A rename within one file system is atomic, so a reader finds the
+**	old file whole or the new one whole, never one cut short. On a failure before the rename, or
+**	where the write itself failed, the temporary file is removed and the previous copy is left as
+**	it was. A failure to flush the directory after the rename is reported as well; the new copy is
+**	in place by then, only its survival of a crash is in doubt.
+**
+**  INPUT PARAMETERS:
+**	a_fd	- descriptor of the temporary file; it is closed in every case.
+**	a_tmp	- specification of the temporary file, not NULL.
+**	a_fin	- specification of the file it replaces, not NULL.
+**	a_sts	- outcome of the write; a failure abandons the temporary file.
+**
+**  OUTPUT PARAMETERS:
+**	None.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, BATCH$_WRITEERR or BATCH$_RENAMEERR (reported).
+**--
+*/
+static	int	s_batchd$file_commit (
+			int		a_fd,
+			const char *	a_tmp,
+			const char *	a_fin,
+			int		a_sts
+			)
+{
+int	l_rc, l_dfd, l_errno;
+char	l_dir [BATCH$K_PATHSZ];
+
+	/* Flush to the medium before renaming, otherwise the atomicity is illusory */
+	if ( ($IS_FAILURE(a_sts)) || (0 > fsync(a_fd)) )
+		{
+		l_errno = errno;
+		close(a_fd);
+		unlink(a_tmp);
+
+		return	$PUTMSG_FAO(BATCH$_WRITEERR, a_tmp, l_errno, strerror(l_errno));
+		}
+
+	if ( 0 > close(a_fd) )
+		{
+		l_errno = errno;
+		unlink(a_tmp);
+
+		return	$PUTMSG_FAO(BATCH$_WRITEERR, a_tmp, l_errno, strerror(l_errno));
+		}
+
+	if ( 0 > (l_rc = rename(a_tmp, a_fin)) )
+		{
+		l_errno = errno;
+		unlink(a_tmp);
+
+		return	$PUTMSG_FAO(BATCH$_RENAMEERR, a_tmp, a_fin, l_rc, l_errno, strerror(l_errno));
+		}
+
+	/* The new name is an entry of the directory: until the directory is flushed a crash may lose it */
+	util$mkfspec(l_dir, sizeof(l_dir), "!AZ", (const fao_prm_t []) { (fao_prm_t) g_root }, 1);
+
+	if ( 0 > (l_dfd = open(l_dir, O_RDONLY | O_DIRECTORY)) )
+		return	$PUTMSG_FAO(BATCH$_WRITEERR, l_dir, errno, strerror(errno));
+
+	if ( 0 > fsync(l_dfd) )
+		{
+		l_errno = errno;
+		close(l_dfd);
+
+		return	$PUTMSG_FAO(BATCH$_WRITEERR, l_dir, l_errno, strerror(l_errno));
+		}
+
+	close(l_dfd);
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
 **	Writes the states of the queues beside the journal.
 **
 **	What is kept is what an administrator set and would be surprised to lose: the limit of each
 **	queue and whether it is paused. A queue paused on purpose and found open after a restart is
 **	worse than one that will not pause at all - the second is a fault, the first a trap.
 **
+**	The file is written as the journal is: to queues.tmp, flushed and renamed over queues.dat. It
+**	was written in place, truncated first, so a crash or a failed write in the middle left it cut
+**	short - and a last line cut after the name or within the paused flag brought the queue back
+**	open, or under a name nobody gave.
+**
+**	A queues.dat that could not be opened or read to its end at start (IMPLICIT INPUTS g_quepart)
+**	is not written over with the part that was read: the queues past the failure would be gone for
+**	good. It is read again on every save instead, the queues only it knows added to the table as it
+**	records them, and written only once it reads whole. A queue whose line lay past the failure and
+**	which the table holds takes from the line what it would have taken at start - a queue made up
+**	for orphaned entries its limit and pause, a queue of the command line its pause - unless the
+**	privileged user paused or resumed it meanwhile; any other queue keeps what this run made of it. Until then a change of a queue is not kept, and that is said once, as QUENOSAVE.
+**	A queues.dat removed by the administrator counts as read whole: there is nothing left to lose.
+**
 **  INPUT PARAMETERS:
 **	None.
+**
+**  IMPLICIT INPUTS:
+**	g_quepart	- non-zero where queues.dat was not read whole; cleared once it is.
 **
 **  OUTPUT PARAMETERS:
 **	None.
 **
 **  RETURNS:
-**	BATCH$_NORMAL, or the condition of the failure.
+**	BATCH$_NORMAL, BATCH$_QUENOSAVE, or the condition of the failure.
 **--
 */
 static	int	s_batchd$que_by_name (const char *a_name, BATCHD$QUEUE **a_que);
 static	int	s_batchd$que_add (const char *a_name, int a_joblim, int a_paused);
+static	int	s_batchd$que_load (int a_merge);
 
 static	int	s_batchd$que_save (void)
 {
-char	l_spec [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64];
+char	l_tmp [BATCH$K_PATHSZ], l_fin [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64];
 int	l_fd, l_sts = BATCH$_NORMAL;
 
-	if ( $IS_FAILURE(util$mkfspec(l_spec, sizeof(l_spec), "!AZ/!AZ",
-				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_QUENAME }, 2)) )
-		return	BATCH$_LOGSPEC;
+	if ( g_quepart )
+		{
+		if ( $IS_FAILURE(s_batchd$que_load(1)) )
+			{
+			if ( g_quepart == 1 )
+				{
+				util$mkfspec(l_fin, sizeof(l_fin), "!AZ/!AZ",
+						(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_QUENAME }, 2);
+				$PUTMSG_FAO(BATCH$_QUENOSAVE, l_fin);
+				}
 
-	if ( 0 > (l_fd = open(l_spec, O_WRONLY | O_CREAT | O_TRUNC, 0640)) )
-		return	$PUTMSG_FAO(BATCH$_OPENOUT, l_spec, -1, errno, strerror(errno));
+			g_quepart = 2;
+
+			return	BATCH$_QUENOSAVE;
+			}
+
+		util$mkfspec(l_fin, sizeof(l_fin), "!AZ/!AZ",
+				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_QUENAME }, 2);
+		$PUTMSG_FAO(BATCH$_QUEREREAD, l_fin);
+
+		g_quepart = 0;
+
+		/* What the file did not mention stays as this run made it: nothing is to come any more */
+		for ( int q = 0; q < g_quecnt; q++ )
+			g_queues[q].qe_guess = 0;
+		}
+
+	if ( $IS_FAILURE(l_sts = s_batchd$file_open(BATCHD$K_QUETMP, BATCHD$K_QUENAME, 0640, l_tmp, l_fin, &l_fd)) )
+		return	l_sts;
 
 	for ( int q = 0; ($IS_SUCCESS(l_sts)) && (q < g_quecnt); q++ )
 		{
@@ -794,9 +989,7 @@ int	l_fd, l_sts = BATCH$_NORMAL;
 		l_sts = util$write_exact(l_fd, l_line, strlen(l_line));
 		}
 
-	close(l_fd);
-
-	return	l_sts;
+	return	s_batchd$file_commit(l_fd, l_tmp, l_fin, l_sts);
 }
 
 
@@ -810,22 +1003,32 @@ int	l_fd, l_sts = BATCH$_NORMAL;
 **	the file knows of is added as it was found - it holds entries, and they must have somewhere to
 **	wait that can be seen.
 **
+**	Read again by S_BATCHD$QUE_SAVE where the first reading failed (a_merge), a queue the table
+**	holds is touched only where its line lay past the failure and nobody changed it since (qe_guess,
+**	see S_BATCHD$QUE_SAVE), and nothing is reported: what the file holds was reported at start, and
+**	a file that still fails would say so on every save. A line a failed read ended never adds a
+**	queue: its name may be cut.
+**
 **  INPUT PARAMETERS:
-**	None.
+**	a_merge	- zero at start; non-zero to add only the queues the table does not hold, silently.
 **
 **  OUTPUT PARAMETERS:
 **	None.
 **
 **  RETURNS:
-**	BATCH$_NORMAL.
+**	BATCH$_NORMAL where the file was read to its end, or is not there; BATCH$_IOERR where it is
+**	there and could not be opened, or a read of it failed - the queues past the failure are not
+**	known, and the file is not to be written over (S_BATCHD$QUE_SAVE).
 **--
 */
-static	int	s_batchd$que_load (void)
+static	int	s_batchd$que_load (
+			int	a_merge
+			)
 {
 BATCHD$QUEUE *	l_que;
 char		l_spec [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64], l_name [BATCH$K_QUESZ],
 		l_where [BATCH$K_PATHSZ + 32];
-int		l_fd, l_lim, l_pau, l_n = 0, l_long = 0;
+int		l_fd, l_lim, l_pau, l_n = 0, l_long = 0, l_cut, l_sts = BATCH$_NORMAL;
 uint32_t	l_lim32, l_pau32;
 size_t		l_len, l_pos;
 ssize_t		l_rc;
@@ -840,10 +1043,13 @@ char		l_ch;
 	/* No file is no state kept; a file that is there and cannot be read is said so */
 	if ( 0 > (l_fd = open(l_spec, O_RDONLY)) )
 		{
-		if ( errno != ENOENT )
+		if ( errno == ENOENT )
+			return	BATCH$_NORMAL;
+
+		if ( !a_merge )
 			$PUTMSG_FAO(BATCH$_OPENIN, l_spec, l_fd, errno, strerror(errno));
 
-		return	BATCH$_NORMAL;
+		return	BATCH$_IOERR;
 		}
 
 	/*
@@ -859,8 +1065,11 @@ char		l_ch;
 				continue;
 
 			/* The line it ends may have been cut within a field, as a long one may: it is kept paused */
-			$PUTMSG_FAO(BATCH$_IOERR, "read", (int) l_rc, errno, strerror(errno));
-			l_long = 2;
+			if ( !a_merge )
+				$PUTMSG_FAO(BATCH$_IOERR, "read", (int) l_rc, errno, strerror(errno));
+
+			l_long	= 2;
+			l_sts	= BATCH$_IOERR;
 			}
 
 		if ( (l_rc == 1) && (l_ch != '\n') )
@@ -879,6 +1088,7 @@ char		l_ch;
 		l_line[l_n]	= '\0';
 		l_len		= (size_t) l_n;
 		l_n		= 0;
+		l_cut		= (l_long == 2);
 		l_lineno++;
 
 		/*
@@ -889,7 +1099,8 @@ char		l_ch;
 		**  the three fields is reported and the fields are used; a line of which only the name
 		**  holds restores the queue paused; one without even a name is skipped.
 		*/
-		if ( $IS_FAILURE(util$scan_queline(l_line, l_len, l_name, sizeof(l_name), &l_lim32, &l_pau32, &l_what, &l_pos)) )
+		if ( ($IS_FAILURE(util$scan_queline(l_line, l_len, l_name, sizeof(l_name), &l_lim32, &l_pau32, &l_what, &l_pos)))
+			&& (!a_merge) && (!l_cut) )
 			{
 			util$mkfspec(l_where, sizeof(l_where), "!AZ line !UL: ",
 					(const fao_prm_t []) { (fao_prm_t) l_spec, (fao_prm_t) l_lineno }, 2);
@@ -903,23 +1114,57 @@ char		l_ch;
 		*/
 		if ( l_long )
 			{
-			if ( l_long == 1 )
+			if ( (l_long == 1) && (!a_merge) )
 				$PUTMSG_FAO(BATCH$_QUELINELONG, l_spec, l_lineno, (unsigned) sizeof(l_line) - 1);
 
 			l_long	= 0;
 			l_pau32	= 1;
 			}
 
-		if ( l_name[0] )
+		/*
+		**  A line a failed read ended may end within the name as well: "late" read as "lat" would
+		**  add a queue nobody named, and once the file reads again it would be written there for
+		**  good beside the real one. Such a line only keeps paused a queue the table holds.
+		*/
+		if ( (l_cut) && (l_name[0]) )
+			{
+			if ( ($IS_SUCCESS(s_batchd$que_by_name(l_name, &l_que))) && (!a_merge) )
+				{
+				/* Paused in doubt, and its line, once read whole, is to give the pause back */
+				l_que->qe_paused = 1;
+
+				if ( !l_que->qe_guess )
+					l_que->qe_guess = 2;
+				}
+			}
+		else if ( l_name[0] )
 			{
 			/* A limit past the ceiling is left to S_BATCHD$QUE_ADD to replace, as a negative one was */
 			l_lim	= (l_lim32 > BATCH$K_MAXJOB) ? 0 : (int) l_lim32;
 			l_pau	= (int) l_pau32;
 
-			if ( $IS_SUCCESS(s_batchd$que_by_name(l_name, &l_que)) )
+			if ( $IS_FAILURE(s_batchd$que_by_name(l_name, &l_que)) )
+				s_batchd$que_add(l_name, l_lim, l_pau);
+			else if ( (a_merge) && (l_que->qe_guess) )
+				{
+				/*
+				**  Read again, a queue whose line lay past the failure: one S_BATCHD$JOURNAL_LOAD
+				**  made up for its entries, paused and with the default limit, which was a
+				**  stand-in and not a decision - the file gives both; or one the command line
+				**  named, which keeps its limit and takes the pause, as at start.
+				*/
+				if ( l_que->qe_guess == 1 )
+					l_que->qe_joblim = ((l_lim < 1) || (l_lim > BATCH$K_MAXJOB)) ? g_joblim : l_lim;
+
+				l_que->qe_paused	= l_pau;
+				l_que->qe_guess		= 0;
+				}
+			else if ( !a_merge )
+				{
 				/* Named on the command line as well: only the paused state is restored */
-				l_que->qe_paused = l_pau;
-			else	s_batchd$que_add(l_name, l_lim, l_pau);
+				l_que->qe_paused	= l_pau;
+				l_que->qe_guess		= 0;
+				}
 			}
 
 		if ( l_rc != 1 )
@@ -928,7 +1173,7 @@ char		l_ch;
 
 	close(l_fd);
 
-	return	BATCH$_NORMAL;
+	return	l_sts;
 }
 
 
@@ -968,6 +1213,7 @@ BATCHD$QUEUE *	l_que;
 
 	g_queues[g_quecnt].qe_joblim	= ((a_joblim < 1) || (a_joblim > BATCH$K_MAXJOB)) ? g_joblim : a_joblim;
 	g_queues[g_quecnt].qe_paused	= a_paused;
+	g_queues[g_quecnt].qe_guess	= 0;
 
 	g_quecnt++;
 
@@ -1077,18 +1323,10 @@ BATCHD$JRNHDR	l_hdr;
 BATCHD$JOBENT *	l_ent;
 char		l_tmp [BATCH$K_PATHSZ], l_fin [BATCH$K_PATHSZ];
 unsigned char	l_rec [BATCHJRN$K_RECMAX];
-int		l_fd, l_sts, l_rc;
+int		l_fd, l_sts;
 
-	if ( $IS_FAILURE(util$mkfspec(l_tmp, sizeof(l_tmp), "!AZ/!AZ",
-				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_JRNTMP }, 2)) )
-		return	BATCH$_BUFOVF;
-
-	if ( $IS_FAILURE(util$mkfspec(l_fin, sizeof(l_fin), "!AZ/!AZ",
-				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_JRNNAME }, 2)) )
-		return	BATCH$_BUFOVF;
-
-	if ( 0 > (l_fd = open(l_tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600)) )
-		return	$PUTMSG_FAO(BATCH$_OPENOUT, l_tmp, l_fd, errno, strerror(errno));
+	if ( $IS_FAILURE(l_sts = s_batchd$file_open(BATCHD$K_JRNTMP, BATCHD$K_JRNNAME, 0600, l_tmp, l_fin, &l_fd)) )
+		return	l_sts;
 
 	/* Fill in the header, counting the occupied slots as we go */
 	l_hdr.jh_magic	= IPC$K_MAGIC;
@@ -1117,12 +1355,7 @@ int		l_fd, l_sts, l_rc;
 		}
 
 	if ( $IS_FAILURE(l_sts) )
-		{
-		close(l_fd);
-		unlink(l_tmp);
-
-		return	$PUTMSG_FAO(BATCH$_WRITEERR, l_tmp, errno, strerror(errno));
-		}
+		return	s_batchd$file_commit(l_fd, l_tmp, l_fin, l_sts);
 
 	/*
 	**  The states of the queues go beside the journal rather than into it. The journal is a
@@ -1132,14 +1365,7 @@ int		l_fd, l_sts, l_rc;
 	*/
 	s_batchd$que_save();
 
-	/* Flush to the medium before renaming, otherwise the atomicity is illusory */
-	fsync(l_fd);
-	close(l_fd);
-
-	if ( 0 > (l_rc = rename(l_tmp, l_fin)) )
-		return	$PUTMSG_FAO(BATCH$_RENAMEERR, l_tmp, l_fin, l_rc, errno, strerror(errno));
-
-	return	BATCH$_NORMAL;
+	return	s_batchd$file_commit(l_fd, l_tmp, l_fin, BATCH$_NORMAL);
 }
 
 /*
@@ -1177,7 +1403,14 @@ unsigned int	l_i;
 	**  depend on it. Read after the header, they were lost with no journal or one that would not
 	**  read, and the next save wrote the loss over them.
 	*/
-	s_batchd$que_load();
+	/* A queue the command line named and the part of the file read does not: its pause is to come */
+	for ( int q = 0; q < g_quecnt; q++ )
+		g_queues[q].qe_guess = 2;
+
+	if ( $IS_FAILURE(s_batchd$que_load(0)) )
+		g_quepart = 1;
+	else	for ( int q = 0; q < g_quecnt; q++ )
+			g_queues[q].qe_guess = 0;
 
 	if ( $IS_FAILURE(util$mkfspec(l_fin, sizeof(l_fin), "!AZ/!AZ",
 				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_JRNNAME }, 2)) )
@@ -1296,7 +1529,13 @@ unsigned int	l_i;
 			continue;
 
 		if ( $IS_SUCCESS(s_batchd$que_add(l_ent->je_job.jb_queue, g_joblim, 1)) )
+			{
 			$PUTMSG_FAO(BATCH$_QUEORPHAN, l_ent->je_job.jb_queue);
+
+			/* Its line may lie past a failed read of queues.dat: the line wins when it is read */
+			if ( (g_quepart) && ($IS_SUCCESS(s_batchd$que_by_name(l_ent->je_job.jb_queue, &l_q))) )
+				l_q->qe_guess = 1;
+			}
 		}
 
 	return	(g_verbose) ? $PUTMSG_FAO(BATCH$_JRNLOADED, l_hdr.jh_count) : BATCH$_JRNLOADED;
@@ -3178,6 +3417,7 @@ int		l_sts;
 				}
 
 			l_q->qe_paused	= (l_op->qo_action == QUEOP$K_PAUSE);
+			l_q->qe_guess	= 0;			/* Now it is a decision, and it stands */
 			l_rsp.mh_sts	= (unsigned int) $PUTMSG_FAO((l_q->qe_paused) ? BATCH$_QUEPAUSED
 									: BATCH$_QUERESUMED, l_qn);
 			*a_dirty	= 1;

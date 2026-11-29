@@ -1,7 +1,7 @@
 #++
 #  MODULE:		test/CMakeLists.txt
-#  IDENT:		X.02-03
-#  REV:			02.03.00
+#  IDENT:		X.02-03ECO02
+#  REV:			02.03.02
 #
 #  FACILITY:		BATCH
 #
@@ -28,6 +28,10 @@
 #
 #	29-NOV-2026	RRL	X.02-03	batch_scan: the differential test of the text parsing moved to the $SCAN_FAO
 #				of StarLet 1.9.1, the old code against the new over legitimate and hostile input.
+#
+#	29-NOV-2026	RRL	X.02-03ECO02	batch_fault, a module the smoke test preloads into the job controller to
+#				make a read or a write of the file of the queue states fail; its specification
+#				is the fourth argument of smoke.sh.
 #--
 #
 
@@ -56,13 +60,21 @@ set_tests_properties(batch_scan PROPERTIES
 	TIMEOUT			30
 	FAIL_REGULAR_EXPRESSION	"%BATCH-[EF]-SCANTEST")
 
+#
+#  A failed read or write of queues.dat is what the smoke test has to show the outcome of, and a disk
+#  does not fail on request: this module, preloaded into the job controller, makes it fail.
+#
+add_library(batch_fault MODULE fault.c)
+target_link_libraries(batch_fault PRIVATE batch_options ${CMAKE_DL_LIBS})
+
 find_program(BATCH_K_BASH bash REQUIRED)
 
 add_test(NAME	 batch_smoke
 	 COMMAND "${BATCH_K_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/smoke.sh"
 			"$<TARGET_FILE:batch>"
 			"$<TARGET_FILE:batchd>"
-			"${PROJECT_SOURCE_DIR}")
+			"${PROJECT_SOURCE_DIR}"
+			"$<TARGET_FILE:batch_fault>")
 
 set_tests_properties(batch_smoke PROPERTIES
 	TIMEOUT			120

@@ -1,7 +1,7 @@
 #++
 #  MODULE:		CMakeLists.txt (top level)
-#  IDENT:		X.02-03ECO01
-#  REV:			02.03.01
+#  IDENT:		X.02-03ECO02
+#  REV:			02.03.02
 #
 #  FACILITY:		BATCH - batch execution subsystem for shell scripts, a functional equivalent of
 #			the OpenVMS batch job queue (SUBMIT / SHOW QUEUE).
@@ -194,6 +194,10 @@
 #					acts on the entries the queue holds (BATCH.C X.02-03ECO01); queues.dat
 #					is read with no journal, by lines of any length, the last one with or
 #					without its LF (BATCHD.C X.02-03ECO01).
+#
+#	29-NOV-2026	RRL	X.02-03ECO02	BATCH_K_IDENT raised to X.02-03ECO02, version 2.3.2: queues.dat is
+#					written through queues.tmp and a rename, as the journal is, and is not
+#					written over while it cannot be read whole (BATCHD.C X.02-03ECO02).
 #--
 #
 
@@ -204,7 +208,7 @@ cmake_minimum_required(VERSION 3.16)
 #  and is the one place of the ident: packaging/build.sh and the release workflow read this very line,
 #  and the version of the project is made of it below. It is set before PROJECT() for that reason.
 #
-set(BATCH_K_IDENT	"X.02-03ECO01"	CACHE STRING	"Product revision identification")
+set(BATCH_K_IDENT	"X.02-03ECO02"	CACHE STRING	"Product revision identification")
 
 #
 #  The version of the project, BATCH_K_VERSION, follows from the ident as the REV of a module does:

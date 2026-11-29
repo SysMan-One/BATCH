@@ -785,6 +785,23 @@ donnée en français.
 > ou abîmée. Les 95 premiers caractères sont lus, le reste de la ligne est sauté. Un champ a pu être
 > coupé : la file est donc rétablie suspendue. Corrigez la ligne, puis `batch queue nom /RESUME`.
 
+**BATCH-W-QUENOSAVE**, *fichier* could not be read whole and is not written over; changes of the queues are not kept until it is
+
+> Au démarrage, le contrôleur n'a pas pu ouvrir `queues.dat`, ou une lecture a échoué (un message
+> IOERR ou OPENIN précède). Les files situées après l'échec sont inconnues de cette exécution : le
+> fichier n'est donc pas réécrit, ce qui les perdrait. Le contrôleur relit le fichier à chaque
+> changement. Tant qu'il n'y arrive pas, une suspension, une reprise ou une nouvelle limite ne
+> survit pas à un redémarrage. Vérifiez le disque et le fichier ; QUEREREAD annonce qu'il se lit de
+> nouveau. S'il est abîmé pour de bon, corrigez-le ou supprimez-le : il sera réécrit au changement suivant.
+
+**BATCH-I-QUEREREAD**, *fichier* is read whole now or is gone, the states of the queues are saved
+
+> Rien à faire. Le fichier illisible au démarrage se lit en entier, ou a été supprimé. Les files
+> qu'il est seul à connaître sont ajoutées telles qu'il les décrit. Une file dont la ligne n'a pas
+> été lue au démarrage en prend ce qu'elle en aurait pris alors (une file créée pour des entrées en
+> attente, sa limite et sa suspension ; une file de `/QUEUE`, sa suspension), sauf si elle a été
+> suspendue ou relancée entre-temps. Les changements sont de nouveau enregistrés.
+
 **BATCH-E-LOGSPEC**, the job log specification cannot be constructed
 
 > Le plus souvent : un nom de travail portant une barre oblique ou un renvoi au répertoire parent.

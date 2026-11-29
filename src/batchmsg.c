@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.C
-**  IDENT:		X.02-03ECO01
-**  REV:		02.03.01
+**  IDENT:		X.02-03ECO02
+**  REV:		02.03.02
 **
 **  FACILITY:		BATCH
 **
@@ -84,6 +84,8 @@
 **	29-NOV-2026	RRL	X.02-03	Text of BATCH$_IVVALUE (BATCHMSG.H X.02-03).
 **
 **	29-NOV-2026	RRL	X.02-03ECO01 Texts of BATCH$_NOENTRANGE and BATCH$_QUELINELONG (BATCHMSG.H X.02-03ECO01).
+**
+**	29-NOV-2026	RRL	X.02-03ECO02 Texts of BATCH$_QUENOSAVE and BATCH$_QUEREREAD (BATCHMSG.H X.02-03ECO02).
 **--
 */
 
@@ -96,8 +98,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03ECO01"
-#define	__REV__		"02.03.01"
+#define	__IDENT__	"X.02-03ECO02"
+#define	__REV__		"02.03.02"
 
 /*
 **  A single row of the message table. The text is held in an ASCIC container, so its length is
@@ -178,6 +180,8 @@ static	EMSG_RECORD	s_msgtab [] =
 	$MSGREC(BATCH$_IVVALUE,		"IVVALUE, !AZ\"!AZ\" is not valid at column !UL"					),
 	$MSGREC(BATCH$_NOENTRANGE,	"NOENTRANGE, no queue entry lies within !UL-!UL"					),
 	$MSGREC(BATCH$_QUELINELONG,	"QUELINELONG, !AZ line !UL is longer than !UL characters, a queue it names is restored paused"	),
+	$MSGREC(BATCH$_QUENOSAVE,	"QUENOSAVE, !AZ could not be read whole and is not written over; changes of the queues are not kept until it is"	),
+	$MSGREC(BATCH$_QUEREREAD,	"QUEREREAD, !AZ is read whole now or is gone, the states of the queues are saved"		),
 	$MSGREC(BATCH$_MAXPARM,		"MAXPARM, more than !SL parameters, the excess were discarded"			),
 	$MSGREC(BATCH$_NOPARAM,		"NOPARAM, no script specification was given"					),
 	$MSGREC(BATCH$_EXTRAPARM,	"EXTRAPARM, extraneous command parameter: !AZ"					),

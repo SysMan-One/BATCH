@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.H
-**  IDENT:		X.02-03ECO01
-**  REV:		02.03.01
+**  IDENT:		X.02-03ECO02
+**  REV:		02.03.02
 **
 **  FACILITY:		BATCH
 **
@@ -73,6 +73,9 @@
 **	29-NOV-2026	RRL	X.02-03ECO01 Conditions BATCH$_NOENTRANGE, a range of entries the queue holds no entry
 **				of, and BATCH$_QUELINELONG, a line of the file of the queue states too long
 **				to be read whole.
+**
+**	29-NOV-2026	RRL	X.02-03ECO02 Conditions BATCH$_QUENOSAVE, the file of the queue states is not written
+**				over while it cannot be read whole, and BATCH$_QUEREREAD, it reads whole again.
 **--
 */
 
@@ -84,8 +87,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03ECO01"
-#define	__REV__		"02.03.01"
+#define	__IDENT__	"X.02-03ECO02"
+#define	__REV__		"02.03.02"
 
 /*
 **  The layout of a condition value, the severity codes STS$K_* and the macros $FAC, $MSG, $SEV,
@@ -212,6 +215,8 @@
 #define	BATCH$_IVVALUE		$BATCH_COND(122, STS$K_ERROR)	/* A value is not what it must be, the column is given	*/
 #define	BATCH$_NOENTRANGE	$BATCH_COND(123, STS$K_WARN)	/* No entry of the queue lies within a range		*/
 #define	BATCH$_QUELINELONG	$BATCH_COND(124, STS$K_WARN)	/* A line of the queue states is too long, kept paused	*/
+#define	BATCH$_QUENOSAVE	$BATCH_COND(125, STS$K_WARN)	/* The queue states not read whole are not written over	*/
+#define	BATCH$_QUEREREAD	$BATCH_COND(126, STS$K_INFO)	/* The queue states read whole again, saved again	*/
 #define	BATCH$_NOSUCHTOPIC	$BATCH_COND(101, STS$K_ERROR)	/* No such help topic */
 #define	BATCH$_IVENTRY		$BATCH_COND( 67, STS$K_ERROR)	/* Entry specification is not a number */
 #define	BATCH$_PURGED		$BATCH_COND(106, STS$K_SUCCESS)	/* Entries of finished jobs removed */
