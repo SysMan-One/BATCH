@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.H
-**  IDENT:		X-02-02ECO02
-**  REV:		02.02.02
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH
 **
@@ -66,6 +66,9 @@
 **
 **	28-OCT-2026	CLD	X-02-02ECO02	Condition BATCH$_SCRIPTDEV: the script of a job is found on the file system it
 **				was submitted from, under another device number.
+**
+**	29-NOV-2026	RRL	X.02-03	Condition BATCH$_IVVALUE: a number of a qualifier or a line of the file of the
+**				queue states that the $SCAN_FAO of StarLet 1.9.1 refuses, with the column.
 **--
 */
 
@@ -77,8 +80,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X-02-02ECO02"
-#define	__REV__		"02.02.02"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 /*
 **  The layout of a condition value, the severity codes STS$K_* and the macros $FAC, $MSG, $SEV,
@@ -202,6 +205,7 @@
 #define	BATCH$_MAXPARM		$BATCH_COND( 94, STS$K_WARN)	/* Too many parameters 						*/
 #define	BATCH$_NOPARAM		$BATCH_COND( 95, STS$K_ERROR)	/* Required parameter missing 					*/
 #define	BATCH$_EXTRAPARM	$BATCH_COND( 96, STS$K_ERROR)	/* Extraneous command parameter 				*/
+#define	BATCH$_IVVALUE		$BATCH_COND(122, STS$K_ERROR)	/* A value is not what it must be, the column is given	*/
 #define	BATCH$_NOSUCHTOPIC	$BATCH_COND(101, STS$K_ERROR)	/* No such help topic */
 #define	BATCH$_IVENTRY		$BATCH_COND( 67, STS$K_ERROR)	/* Entry specification is not a number */
 #define	BATCH$_PURGED		$BATCH_COND(106, STS$K_SUCCESS)	/* Entries of finished jobs removed */

@@ -30,6 +30,9 @@
 #		11-NOV-2026	CLD	VHELP_REF to HELP e7f90c4 (mdparse.c X01-02): the brackets of
 #					+[days-]hh[:mm[:ss]] stay in the help library.
 #
+#		29-NOV-2026	RRL	STARLET_TGZ to starlet-1.9.1.tar.gz (StarLet 25ff54a, was
+#					1.7.1): BATCH X.02-03 needs the $SCAN_FAO of StarLet 1.9.1.
+#
 #--
 
 name: CI
@@ -47,7 +50,7 @@ env:
   #	The HELP package: the same pinned commit as VHELP_REF of release.yml -
   #	the two are moved together.
   VHELP_REF: e7f90c4be659dec6fa5996520ea0ea827ca0b689
-  STARLET_TGZ: packaging/third_party/starlet-1.7.1.tar.gz
+  STARLET_TGZ: packaging/third_party/starlet-1.9.1.tar.gz
 
 jobs:
   test:

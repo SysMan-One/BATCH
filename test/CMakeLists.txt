@@ -1,7 +1,7 @@
 #++
 #  MODULE:		test/CMakeLists.txt
-#  IDENT:		X-02-02
-#  REV:			02.02.00
+#  IDENT:		X.02-03
+#  REV:			02.03.00
 #
 #  FACILITY:		BATCH
 #
@@ -25,6 +25,9 @@
 #				it, and for a placeholder that configure_file left unfilled.
 #
 #	18-OCT-2026	RRL	X-02-02	Revision raised to X-02-02 together with the product; no change of its own.
+#
+#	29-NOV-2026	RRL	X.02-03	batch_scan: the differential test of the text parsing moved to the $SCAN_FAO
+#				of StarLet 1.9.1, the old code against the new over legitimate and hostile input.
 #--
 #
 
@@ -42,6 +45,16 @@ add_test(NAME	 batch_queue
 set_tests_properties(batch_queue PROPERTIES
 	TIMEOUT			30
 	FAIL_REGULAR_EXPRESSION	"%BATCH-[EF]-")
+
+add_executable(batch_scan scan.c)
+target_link_libraries(batch_scan PRIVATE batchcom batch_options)
+add_test(NAME	 batch_scan
+	 COMMAND "$<TARGET_FILE:batch_scan>")
+#  The exit status decides; UTIL$MKFSPEC itself reports the overlong delta time of the hostile set
+#  as %BATCH-E-BUFOVF, so only the test's own %BATCH-[EF]-SCANTEST is a failure by its text.
+set_tests_properties(batch_scan PROPERTIES
+	TIMEOUT			30
+	FAIL_REGULAR_EXPRESSION	"%BATCH-[EF]-SCANTEST")
 
 find_program(BATCH_K_BASH bash REQUIRED)
 

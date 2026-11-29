@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCH.C
-**  IDENT:		X.02-02ECO03
-**  REV:		02.02.03
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH
 **
@@ -229,6 +229,20 @@
 **				had been reported and then passed over - for the default root, the default queue,
 **				the name of the script or no affinity at all - and an overlong script was reported
 **				as NOPARAM besides.
+**
+**	29-NOV-2026	RRL	X.02-03	Numbers are read by the $SCAN_FAO of StarLet 1.9.1 (UTIL$SCAN_UINT, UTIL$SCAN_ENTRY),
+**				no longer by ATOI and STRTOUL:
+**				- /TIMEOUT (0..2147483647) and /PRIORITY are read by UTIL$SCAN_NUM0 in the
+**				  notation of a CLI$K_NUM qualifier, decimal, octal or hex ("010" is 8, "0x10"
+**				  is 16, as the CLI services take them; ATOI made them 10 and 0, so
+**				  /TIMEOUT=0x10 waited for ever); a sign is refused with BATCH$_IVVALUE and
+**				  the column, a priority past 255 with BATCH$_IVPRIO at once (SUBMIT let the
+**				  controller replace it with the default);
+**				- an element of a list of entries is "n" or "n-m", whole numbers from 1 up
+**				  ("-5" wrapped to 4294967291, "5x" was 5), and the loop over a range stops at
+**				  its end itself, which "<=" did not do for an end of 4294967295;
+**				- S_BATCH$ONE_ENTRY: the one entry of SHOW and SYNC is a whole number, where
+**				  STRTOUL took the head of "17,18" and made "(17)" none.
 **--
 */
 
@@ -268,8 +282,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCH"
-#define	__IDENT__	"X.02-02ECO03"
-#define	__REV__		"02.02.03"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 #define	BATCH$K_MINABBR	2				/* Shortest admissible abbreviation of a qualifier 			*/
 
@@ -278,7 +292,7 @@
 */
 typedef struct batch_clictx_t {
 	unsigned int	cc_showflg;			/* Combination of the SHOW$M_* indicators 				*/
-	unsigned int	cc_entry;
+	uint32_t	cc_entry;			/* The one entry of SHOW and SYNC, zero for none			*/
 	char		cc_entrystr [BATCH$K_PATHSZ];		/* /ENTRY as written: a list, not a number		*/
 
 	int		cc_hold;			/* The /HOLD qualifier was given 					*/
@@ -656,7 +670,8 @@ int	l_n;
 **	a_ctx	- context of this module, not NULL.
 **
 **  RETURNS:
-**	BATCH$_NORMAL, BATCH$_MAXPARM, BATCH$_INVTIME, BATCH$_NODIR, BATCH$_CWDERR or BATCH$_BUFOVF.
+**	BATCH$_NORMAL, BATCH$_MAXPARM, BATCH$_INVTIME, BATCH$_NODIR, BATCH$_CWDERR, BATCH$_BUFOVF,
+**	BATCH$_IVVALUE or BATCH$_IVPRIO.
 **--
 */
 static	int	s_batch$get_quals (
@@ -669,6 +684,8 @@ cpu_set_t	l_cpus;
 long long	l_tim;
 char		l_real [PATH_MAX], l_dir [BATCH$K_PATHSZ], *l_p;
 unsigned	l_state;
+uint32_t	l_num;
+size_t		l_pos;
 int		l_sts, l_ncpu;
 
 	if ( $IS_SUCCESS(__cli$get_value(a_clictx, &s_quals[QUAL$K_ALL], NULL)) )
@@ -726,8 +743,18 @@ int		l_sts, l_ncpu;
 	if ( $IS_SUCCESS(__cli$get_value(a_clictx, &s_quals[QUAL$K_PAGE], NULL)) )
 		a_ctx->cc_page = 1;
 
+	/*
+	**  The CLI services check a CLI$K_NUM value with STRTOULL in base 0 - decimal, octal, hex - and
+	**  pass a leading plus sign; UTIL$SCAN_NUM0 reads it in that notation, strictly. ATOI read it as
+	**  decimal: "0x10" was 0, so /TIMEOUT=0x10 waited for ever, and "010" was 10, not 8.
+	*/
 	if ( $IS_SUCCESS(__cli$get_value(a_clictx, &s_quals[QUAL$K_TIMEOUT], &l_val)) )
-		a_ctx->cc_timeout = atoi($ASCPTR(&l_val));
+		{
+		if ( $IS_FAILURE(util$scan_num0($ASCPTR(&l_val), $ASCLEN(&l_val), 0, INT32_MAX, &l_num, &l_pos)) )
+			return	$PUTMSG_FAO(BATCH$_IVVALUE, "/TIMEOUT=", $ASCPTR(&l_val), (unsigned) l_pos + 1);
+
+		a_ctx->cc_timeout = (int) l_num;
+		}
 
 	if ( $IS_SUCCESS(__cli$get_value(a_clictx, &s_quals[QUAL$K_MANAGER], NULL)) )
 		a_ctx->cc_manager = 1;
@@ -778,7 +805,14 @@ int		l_sts, l_ncpu;
 
 	if ( $IS_SUCCESS(__cli$get_value(a_clictx, &s_quals[QUAL$K_PRIORITY], &l_val)) )
 		{
-		a_ctx->cc_prio		= atoi($ASCPTR(&l_val));
+		if ( $IS_FAILURE(util$scan_num0($ASCPTR(&l_val), $ASCLEN(&l_val), 0, UINT32_MAX, &l_num, &l_pos)) )
+			return	$PUTMSG_FAO(BATCH$_IVVALUE, "/PRIORITY=", $ASCPTR(&l_val), (unsigned) l_pos + 1);
+
+		/* Zero is the default of SUBMIT and refused by SET ENTRY, as before; past the top is refused here */
+		if ( l_num > BATCH$K_MAXPRIO )
+			return	$PUTMSG_FAO(BATCH$_IVPRIO, BATCH$K_MAXPRIO);
+
+		a_ctx->cc_prio		= (int) l_num;
 		a_ctx->cc_prioset	= 1;
 		}
 
@@ -787,8 +821,6 @@ int		l_sts, l_ncpu;
 		if ( $IS_FAILURE(l_sts = util$mkfspec(a_ctx->cc_entrystr, sizeof(a_ctx->cc_entrystr), "!AC",
 				(const fao_prm_t []) { (fao_prm_t) &l_val }, 1)) )
 			return	l_sts;
-
-		a_ctx->cc_entry = (unsigned int) strtoul(a_ctx->cc_entrystr, NULL, 10);
 		}
 
 	/* The keyword was validated against the list, so an unknown one cannot reach this point */
@@ -1756,6 +1788,38 @@ int		l_fd, l_seen = 0;
 /*
 **++
 **  FUNCTIONAL DESCRIPTION:
+**	Reads the one entry SHOW and SYNC take, positionally or by /ENTRY: a whole decimal number from
+**	1 up (UTIL$SCAN_UINT). STRTOUL used to take its head, so "17,18" was 17, "5x" was 5, and
+**	"(17)" or "-1" became 0 or a wrapped number without a word.
+**
+**  INPUT PARAMETERS:
+**	a_text	- the entry as written, zero-terminated, not NULL; empty for none.
+**
+**  OUTPUT PARAMETERS:
+**	a_entry	- receives the entry, left unchanged (zero) where a_text is empty, not NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_IVENTRY, which has been issued.
+**--
+*/
+static	int	s_batch$one_entry (
+			const char *	a_text,
+			uint32_t *	a_entry
+			)
+{
+	if ( !*a_text )
+		return	BATCH$_NORMAL;
+
+	if ( $IS_FAILURE(util$scan_uint(a_text, strlen(a_text), 1, UINT32_MAX, a_entry, NULL)) )
+		return	$PUTMSG_FAO(BATCH$_IVENTRY, a_text);
+
+	return	BATCH$_NORMAL;
+}
+
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
 **	Applies an operation to every entry a list names.
 **
 **	A list is written as DCL writes one: numbers and ranges separated by commas, the parentheses
@@ -1787,8 +1851,8 @@ static	int	s_batch$do_entrylist (
 			unsigned int	a_pldsz
 			)
 {
-char		l_work [BATCH$K_PATHSZ], *l_p, *l_next, *l_dash;
-unsigned int	l_from, l_to, l_i;
+char		l_work [BATCH$K_PATHSZ], *l_p, *l_next;
+uint32_t	l_from, l_to, l_i;
 int		l_sts = BATCH$_NORMAL, l_one;
 
 	util$mkfspec(l_work, sizeof(l_work), "!AZ", (const fao_prm_t []) { (fao_prm_t) a_list }, 1);
@@ -1811,22 +1875,22 @@ int		l_sts = BATCH$_NORMAL, l_one;
 		if ( !*l_p )
 			continue;
 
-		/* A range, or a single number - a hyphen after the first digit tells them apart */
-		l_dash	= strchr(l_p + 1, '-');
-		l_from	= (unsigned int) strtoul(l_p, NULL, 10);
-		l_to	= (l_dash) ? (unsigned int) strtoul(l_dash + 1, NULL, 10) : l_from;
-
-		if ( (!l_from) || (l_to < l_from) )
+		/* A single number or a range, whole numbers from 1 up, the end of a range not below its start */
+		if ( $IS_FAILURE(util$scan_entry(l_p, &l_from, &l_to, NULL)) )
 			{
 			l_sts = $PUTMSG_FAO(BATCH$_IVENTRY, l_p);
 
 			continue;
 			}
 
-		for ( l_i = l_from; l_i <= l_to; l_i++ )
+		/* The loop stops at the end itself: "l_i <= l_to" would never fail for an end of 4294967295 */
+		for ( l_i = l_from; ; l_i++ )
 			{
 			if ( $IS_FAILURE(l_one = s_batch$do_entryop(a_func, l_i, a_pld, a_pldsz)) )
 				l_sts = l_one;
+
+			if ( l_i == l_to )
+				break;
 			}
 		}
 
@@ -2866,9 +2930,6 @@ int		l_i, l_np, l_nq, l_sts, l_isqual, l_verb, l_isset, l_subv;
 	if ( $IS_FAILURE(l_sts) )
 		return	EXIT_FAILURE;
 
-	if ( (!l_ctx.cc_entry) && (l_entlist[0]) )
-		l_ctx.cc_entry = (unsigned int) strtoul(l_entlist, NULL, 10);
-
 	/*
 	**  Which verb was chosen is settled by the address of its descriptor. There is no default
 	**  branch: a verb the table does not hold cannot reach this point, the services having
@@ -2899,6 +2960,9 @@ int		l_i, l_np, l_nq, l_sts, l_isqual, l_verb, l_isset, l_subv;
 			break;
 
 		case	VERB$K_SHOW:
+			if ( $IS_FAILURE(s_batch$one_entry(l_entlist, &l_ctx.cc_entry)) )
+				return	EXIT_FAILURE;
+
 			l_sts = (l_ctx.cc_manager || l_ctx.cc_queues) ? s_batch$do_manager(&l_ctx)
 									: s_batch$do_show(&l_ctx);
 			break;
@@ -2951,6 +3015,9 @@ int		l_i, l_np, l_nq, l_sts, l_isqual, l_verb, l_isset, l_subv;
 			break;
 
 		case	VERB$K_SYNC:
+			if ( $IS_FAILURE(s_batch$one_entry(l_entlist, &l_ctx.cc_entry)) )
+				return	EXIT_FAILURE;
+
 			if ( !l_ctx.cc_entry )
 				{
 				$PUTMSG_FAO(BATCH$_NOENTRY);

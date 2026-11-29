@@ -1234,7 +1234,7 @@ attached to its qualifier by an equals sign, never separated from it by a blank.
 
   **/JOB_LIMIT=***n*
 
-    Specifies the number of jobs that may execute simultaneously. The default is 4, independent
+    Specifies the number of jobs that may execute simultaneously. The default is 16, independent
     of the number of processors. Values outside the range 1 to 512 are replaced by the default.
     A value that is not a number is rejected during parsing.
 
@@ -1780,6 +1780,12 @@ string, `!UL` or `!SL` for a number, `!8XL` for a hexadecimal value - marks wher
     the value of /PRIORITY is outside 1..!SL
 
     *User action:* Give a priority between 1 and 255.
+
+**IVVALUE**, error
+
+    !AZ"!AZ" is not valid at column !UL
+
+    *User action:* A number takes no sign, no blank and nothing after its last digit. The value of a qualifier such as `/TIMEOUT` or `/JOB_LIMIT` may be decimal, octal with a leading zero (`010` is 8) or hexadecimal with `0x` (`0x10` is 16); other numbers - the limit in `/QUEUE=name:n`, an entry, a processor, a field of a delta time - are decimal. The column points at the first character that is not taken, or at the start of a number too large. For a line of `queues.dat` the controller uses what it can read: junk after the three fields is only reported, a line of which only the queue name can be read restores that queue paused (resume it with BATCH QUEUE name /RESUME), a line without a name is skipped. Correct or delete the line.
 
 **MAXPARM**, warning
 

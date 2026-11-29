@@ -62,7 +62,7 @@
 #		CROSS_PREFIX	prefix of the target tool chain, "gcc" is appended
 #				(required)
 #		VHELP_SRC	a checkout of the HELP package (required)
-#		STARLET_TGZ	the StarLet kit, packaging/third_party/starlet-1.7.1.tar.gz
+#		STARLET_TGZ	the StarLet kit, packaging/third_party/starlet-1.9.1.tar.gz
 #				by default (its .sha256 is checked)
 #		WORK		the build tree, ./build-pkg by default
 #		PKG_RELEASE	the package release number, 1 by default
@@ -75,6 +75,9 @@
 #		12-NOV-2026	CLD	BATCH_K_IDENT may be X.aa-bb[ECOcc] (the form of every
 #					project since 12-NOV-2026) as well as the old X-aa-bb[ECOcc];
 #					the revision is derived the same way.
+#
+#		29-NOV-2026	RRL	The StarLet kit is starlet-1.9.1.tar.gz (StarLet 25ff54a, was
+#					1.7.1): BATCH X.02-03 parses its text by $SCAN_FAO of 1.9.1.
 #
 #--
 
@@ -89,7 +92,7 @@ DIST="$(mkdir -p "${2:-${TOPDIR}/dist}" && cd "${2:-${TOPDIR}/dist}" && pwd)"
 : "${CROSS_PREFIX:?CROSS_PREFIX names the target tool chain, e.g. .../bin/mipsel-buildroot-linux-gnu-}"
 : "${VHELP_SRC:?VHELP_SRC names a checkout of the HELP package}"
 
-STARLET_TGZ="${STARLET_TGZ:-${PKGDIR}/third_party/starlet-1.7.1.tar.gz}"
+STARLET_TGZ="${STARLET_TGZ:-${PKGDIR}/third_party/starlet-1.9.1.tar.gz}"
 WORK="${WORK:-${TOPDIR}/build-pkg}"
 PKG_RELEASE="${PKG_RELEASE:-1}"
 JOBS="${JOBS:-$(nproc)}"

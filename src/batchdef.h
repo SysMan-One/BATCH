@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHDEF.H
-**  IDENT:		X-02-02ECO02
-**  REV:		02.02.02
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH - batch execution subsystem for shell scripts, a functional equivalent of
 **			the OpenVMS batch job queue (SUBMIT / SHOW QUEUE).
@@ -72,6 +72,9 @@
 **	28-OCT-2026	CLD	X-02-02ECO01	JB_FSID: the file system of the script, pinned beside its device.
 **
 **	 5-NOV-2026	RRL	X-02-02ECO02	UTIL$PWENT, UTIL$GETPW and UTIL$GETGROUPS.
+**
+**	29-NOV-2026	RRL	X.02-03	UTIL$SCAN_NUM0, UTIL$SCAN_UINT, UTIL$SCAN_DELTA, UTIL$SCAN_ENTRY and UTIL$SCAN_QUELINE: the text
+**				parsing by the $SCAN_FAO of StarLet 1.9.1 (UTIL.C X.02-03).
 **--
 */
 
@@ -83,8 +86,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHDEF"
-#define	__IDENT__	"X-02-02ECO02"
-#define	__REV__		"02.02.02"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 #include	<sys/types.h>
 #include	<stdarg.h>
@@ -230,6 +233,22 @@ int	util$fmt_time		(long long a_time, char *a_buf, size_t a_bufsz);
 int	util$parse_cpulist	(const char *a_str, cpu_set_t *a_set, int *a_count);
 int	util$fmt_cpulist	(const cpu_set_t *a_set, char *a_buf, size_t a_bufsz);
 int	util$parse_time		(const char *a_str, long long *a_time);
+int	util$scan_num0		(const char *a_str, size_t a_len, uint32_t a_lo, uint32_t a_hi, uint32_t *a_val, size_t *a_pos);
+int	util$scan_uint		(const char *a_str, size_t a_len, uint32_t a_lo, uint32_t a_hi, uint32_t *a_val, size_t *a_pos);
+int	util$scan_delta		(const char *a_spec, char *a_conv, size_t a_convsz);
+int	util$scan_entry		(const char *a_elem, uint32_t *a_from, uint32_t *a_to, size_t *a_pos);
+int	util$scan_queline	(const char *a_line, size_t a_len, char *a_name, size_t a_namesz, uint32_t *a_lim,
+				 uint32_t *a_paused, int *a_what, size_t *a_pos);
+
+/*
+**  How much of a line of the file of the queue states holds (UTIL$SCAN_QUELINE).
+*/
+enum	{
+	UTIL$K_QL_WHOLE = 0,		/* As the controller writes it, or blanks only			*/
+	UTIL$K_QL_TAIL,			/* The three fields hold, something follows them		*/
+	UTIL$K_QL_NAME,			/* Only the name holds: restore the queue paused		*/
+	UTIL$K_QL_NONE			/* Nothing to use						*/
+	};
 int	util$mkpath		(const char *a_path, mode_t a_mode);
 int	util$mkfspec		(char *a_buf, size_t a_bufsz, const char *a_ctlstr, const fao_prm_t *a_prm, int a_prmcnt);
 int	util$page		(int a_on);

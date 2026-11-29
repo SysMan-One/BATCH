@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		UTIL.C
-**  IDENT:		X-02-02ECO02
-**  REV:		02.02.02
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH
 **
@@ -78,6 +78,20 @@
 **
 **	 5-NOV-2026	RRL	X-02-02ECO02	UTIL$GETPW and UTIL$GETGROUPS: the user and the groups of a user from /etc/passwd
 **				and /etc/group, without the name service (see S_ETC_READ).
+**
+**	29-NOV-2026	RRL	X.02-03	Text is parsed by the $SCAN_FAO of StarLet 1.9.1, no longer by ATOI and STRTOL:
+**				- UTIL$PARSE_TIME: the fields of a delta time are read by UTIL$SCAN_DELTA,
+**				  each a whole decimal number or empty (zero); a sign, a blank, a junk
+**				  character, a fourth field and a value past 2147483647 are refused (ATOI
+**				  read "+1x" as one hour and "+1:2:3:4" as 1:02:03);
+**				- UTIL$PARSE_CPULIST: a number of the list is a run of decimal digits, a
+**				  sign or a blank before it is refused (STRTOL took "+3" and " 3");
+**				- UTIL$SCAN_NUM0: the value of a CLI$K_NUM qualifier, decimal, octal or hex
+**				  as the CLI services take it ("010" is 8, "0x10" is 16), read strictly;
+**				- UTIL$SCAN_UINT, UTIL$SCAN_ENTRY and UTIL$SCAN_QUELINE: a decimal number, an element of a list of entries, and a line of the file
+**				  of the queue states, for both images and the tests. UTIL$SCAN_QUELINE says
+**				  how much of a line holds rather than taking or refusing it whole, so that a
+**				  stricter reading never loses the pause of a queue (UTIL$K_QL_*).
 **--
 */
 
@@ -104,8 +118,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"UTIL"
-#define	__IDENT__	"X-02-02ECO02"
-#define	__REV__		"02.02.02"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 #define	UTIL$K_SECDAY	86400	/* Seconds in a day */
 #define	UTIL$K_OUTSZ	1024	/* Working buffer of UTIL$PUT */
@@ -299,6 +313,237 @@ time_t		l_t = (time_t) a_time, l_res;
 /*
 **++
 **  FUNCTIONAL DESCRIPTION:
+**	Scans a whole text as one unsigned decimal number, by the $SCAN_FAO of StarLet 1.9.1: a run of
+**	decimal digits and nothing else - no blank, no sign, no "0x", nothing after the last digit - of
+**	a value within the limits given. Leading zeros are allowed and mean nothing ("007" is 7). The
+**	text needs no terminating zero; a zero byte inside it is a byte that is not a digit.
+**
+**	It stands where ATOI and STRTOUL stood: they took "12x" as 12, "-1" as a large number, "0x10"
+**	as 0 and an empty text as 0, and wrapped a value too large for the type without a word.
+**
+**  INPUT PARAMETERS:
+**	a_str	- the text, not NULL.
+**	a_len	- its length in bytes.
+**	a_lo	- the smallest value admitted.
+**	a_hi	- the largest value admitted, not below a_lo.
+**
+**  OUTPUT PARAMETERS:
+**	a_val	- receives the value, not NULL. Left unchanged on a failure.
+**	a_pos	- receives the offset in the text where the scan stopped: on a failure the byte that is
+**		  not admitted, or the start of a number out of the limits. May be NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_IVVALUE.
+**--
+*/
+int	util$scan_uint (
+		const char *	a_str,
+		size_t		a_len,
+		uint32_t	a_lo,
+		uint32_t	a_hi,
+		uint32_t *	a_val,
+		size_t *	a_pos
+		)
+{
+size_t		l_pos = 0;
+uint32_t	l_val;
+int		l_sts;
+
+	/* The scanner stores a number it has read before it finds junk after it: hence the local copy */
+	l_sts = $SCAN_FAO("!UL{#,#}", a_str, a_len, &l_pos, a_lo, a_hi, $U32(&l_val));
+
+	if ( a_pos )
+		*a_pos = l_pos;
+
+	if ( !(1 & l_sts) )
+		return	BATCH$_IVVALUE;
+
+	*a_val = l_val;
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Scans a whole text as one unsigned number in the notation of a CLI$K_NUM qualifier, which the
+**	CLI services check with STRTOULL in base 0 and document as "decimal, octal, hex": "0x" or "0X"
+**	and at least one hexadecimal digit, else a leading zero followed by octal digits, else decimal
+**	digits. "010" is 8 and "0x10" is 16, as the services take them. The scan is that of the
+**	$SCAN_FAO of StarLet 1.9.1 (!XQ, !OQ, !UQ) and strict: no sign, no blank, nothing after the last
+**	digit, no value past 64 bits; the value is then checked against the limits given.
+**
+**	ATOI, which stood here, read the text as decimal and stopped at the first other character:
+**	"010" was 10 and "0x10" was 0 - the second hex digit never reached the program.
+**
+**  INPUT PARAMETERS:
+**	a_str	- the text, not NULL.
+**	a_len	- its length in bytes.
+**	a_lo	- the smallest value admitted.
+**	a_hi	- the largest value admitted, not below a_lo.
+**
+**  OUTPUT PARAMETERS:
+**	a_val	- receives the value, not NULL. Left unchanged on a failure.
+**	a_pos	- receives the offset in the text where the scan stopped: on a failure the byte that is
+**		  not admitted, or the start of a number out of the limits. May be NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_IVVALUE.
+**--
+*/
+int	util$scan_num0 (
+		const char *	a_str,
+		size_t		a_len,
+		uint32_t	a_lo,
+		uint32_t	a_hi,
+		uint32_t *	a_val,
+		size_t *	a_pos
+		)
+{
+size_t		l_pos = 0, l_off = 0;
+uint64_t		l_val = 0;
+int			l_sts;
+
+	if ( (a_len > 2) && (a_str[0] == '0') && ((a_str[1] == 'x') || (a_str[1] == 'X')) )
+		{
+		l_off	= 2;
+		l_sts	= $SCAN_FAO("!XQ", a_str + l_off, a_len - l_off, &l_pos, $U64(&l_val));
+		}
+	else if ( (a_len > 1) && (a_str[0] == '0') )
+		{
+		l_off	= 1;
+		l_sts	= $SCAN_FAO("!OQ", a_str + l_off, a_len - l_off, &l_pos, $U64(&l_val));
+		}
+	else	l_sts	= $SCAN_FAO("!UQ", a_str, a_len, &l_pos, $U64(&l_val));
+
+	l_pos += l_off;
+
+	/* A number out of range is pointed at by its start, whether it is past 64 bits or past a_hi */
+	if ( l_sts == FAO$K_RANGE )
+		l_pos = 0;
+
+	if ( (1 & l_sts) && ((l_val < a_lo) || (l_val > a_hi)) )
+		{
+		l_sts	= STS$K_ERROR;
+		l_pos	= 0;
+		}
+
+	if ( a_pos )
+		*a_pos = l_pos;
+
+	if ( !(1 & l_sts) )
+		return	BATCH$_IVVALUE;
+
+	*a_val = (uint32_t) l_val;
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Reads one field of a delta time: empty, which is zero ("+:30" is thirty minutes), or a whole
+**	decimal number up to 2147483647, the largest UTIL$PARSE_TIME hands on.
+**
+**  INPUT PARAMETERS:
+**	a_fld	- the field, zero-terminated, not NULL.
+**
+**  OUTPUT PARAMETERS:
+**	a_val	- receives the value, not NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_INVTIME.
+**--
+*/
+static	int	s_util$delta_field (
+		const char *	a_fld,
+		int *		a_val
+		)
+{
+uint32_t	l_val = 0;
+
+	if ( (*a_fld) && ($IS_FAILURE(util$scan_uint(a_fld, strlen(a_fld), 0, INT32_MAX, &l_val, NULL))) )
+		return	BATCH$_INVTIME;
+
+	*a_val = (int) l_val;
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Takes a delta time "[dddd-]hh[:mm[:ss]]" apart (the leading plus sign is the caller's) and
+**	writes it in the form UTIL$BINTIM accepts, "dddd hh:mm:ss". An omitted or empty field is zero;
+**	a field given is a whole decimal number (UTIL$SCAN_UINT), no sign, no blank, nothing after it.
+**	The day count is what stands before the first hyphen, the remainder is split at the colons,
+**	three fields at most. Whether the hours, minutes and seconds are within a day is left to
+**	UTIL$BINTIM, as before.
+**
+**  INPUT PARAMETERS:
+**	a_spec	- the delta time without its plus sign, zero-terminated, not NULL.
+**	a_convsz - size of the output buffer in bytes.
+**
+**  OUTPUT PARAMETERS:
+**	a_conv	- receives the reassembled text, not NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_INVTIME.
+**--
+*/
+int	util$scan_delta (
+		const char *	a_spec,
+		char *		a_conv,
+		size_t		a_convsz
+		)
+{
+char	l_work [UTIL$K_TIMSZ], *l_dash, *l_fld [3], *l_sav;
+int	l_val [4] = { 0, 0, 0, 0 }, l_n;
+
+	if ( $IS_FAILURE(util$mkfspec(l_work, sizeof(l_work), "!AZ", (const fao_prm_t []) { (fao_prm_t) a_spec }, 1)) )
+		return	BATCH$_INVTIME;
+
+	l_sav	= l_work;
+
+	if ( (l_dash = strchr(l_work, '-')) )
+		{
+		*l_dash	= '\0';
+		l_sav	= l_dash + 1;
+
+		if ( $IS_FAILURE(s_util$delta_field(l_work, &l_val[0])) )
+			return	BATCH$_INVTIME;
+		}
+
+	/*
+	**  The split is done by hand, because strtok_r collapses empty fields. It is performed in
+	**  place, on the remainder of l_work. A fourth field is refused: it used to be dropped.
+	*/
+	for ( l_n = 0; (l_n < 3) && (l_sav); )
+		{
+		l_fld[l_n++] = l_sav;
+
+		if ( (l_sav = strchr(l_sav, ':')) )
+			*l_sav++ = '\0';
+		}
+
+	if ( l_sav )
+		return	BATCH$_INVTIME;
+
+	for ( int i = 0; i < l_n; i++ )
+		if ( $IS_FAILURE(s_util$delta_field(l_fld[i], &l_val[i + 1])) )
+			return	BATCH$_INVTIME;
+
+	if ( $IS_FAILURE(util$mkfspec(a_conv, a_convsz, "!SL !SL:!2ZL:!2ZL",
+				(const fao_prm_t []) { (fao_prm_t) l_val[0], (fao_prm_t) l_val[1],
+							(fao_prm_t) l_val[2], (fao_prm_t) l_val[3] }, 4)) )
+		return	BATCH$_INVTIME;
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
 **	Parses a time specification in the DCL convention accepted by this subsystem. Three forms are
 **	recognized:
 **
@@ -335,8 +580,7 @@ int	util$parse_time (
 {
 fao_time_t	l_now, l_delta, l_res;
 long long	l_off;
-char		l_work [UTIL$K_TIMSZ], l_conv [UTIL$K_TIMSZ], *l_dash, *l_fld [4], *l_sav;
-int		l_hh, l_mm, l_ss, l_i, l_n, l_days;
+char		l_conv [UTIL$K_TIMSZ], *l_sav;
 
 	if ( (!a_str) || (!*a_str) )
 		return	BATCH$_INVTIME;
@@ -371,52 +615,12 @@ int		l_hh, l_mm, l_ss, l_i, l_n, l_days;
 		}
 
 	/*
-	**  Delta time. The day field is separated at the hyphen first, then the remainder is split at
-	**  the colons. An empty field denotes zero, which yields the form "+:30" for thirty minutes.
-	**  The result is reassembled as "dddd hh:mm:ss" for UTIL$BINTIM.
+	**  Delta time. The fields are read by UTIL$SCAN_DELTA and reassembled as "dddd hh:mm:ss" for
+	**  UTIL$BINTIM.
 	*/
 	if ( *a_str == '+' )
 		{
-		if ( $IS_FAILURE(util$mkfspec(l_work, sizeof(l_work), "!AZ",
-					(const fao_prm_t []) { (fao_prm_t) (a_str + 1) }, 1)) )
-			return	BATCH$_INVTIME;
-		l_days	= 0;
-		l_sav	= l_work;
-		l_dash	= strchr(l_work, '-');
-
-		if ( l_dash )
-			{
-			*l_dash	= '\0';
-			l_days	= atoi(l_work);
-			l_sav	= l_dash + 1;
-			}
-
-		for ( l_i = 0; l_i < 4; l_i++ )
-			l_fld[l_i] = NULL;
-
-		/*
-		**  The split is done by hand, because strtok_r collapses empty fields. It is performed in
-		**  place, on the remainder of l_work: copying the remainder onto the head of the same
-		**  buffer would be an overlapping copy, that is, undefined behaviour.
-		*/
-		l_n = 0;
-
-		while ( (l_n < 3) && (l_sav) )
-			{
-			l_fld[l_n++] = l_sav;
-			l_sav = strchr(l_sav, ':');
-
-			if ( l_sav )
-				*l_sav++ = '\0';
-			}
-
-		l_hh = (l_n > 0) ? atoi(l_fld[0]) : 0;
-		l_mm = (l_n > 1) ? atoi(l_fld[1]) : 0;
-		l_ss = (l_n > 2) ? atoi(l_fld[2]) : 0;
-
-		if ( $IS_FAILURE(util$mkfspec(l_conv, sizeof(l_conv), "!SL !SL:!2ZL:!2ZL",
-					(const fao_prm_t []) { (fao_prm_t) l_days, (fao_prm_t) l_hh,
-								(fao_prm_t) l_mm, (fao_prm_t) l_ss }, 4)) )
+		if ( $IS_FAILURE(util$scan_delta(a_str + 1, l_conv, sizeof(l_conv))) )
 			return	BATCH$_INVTIME;
 
 		if ( __util$bintim(l_conv, &l_delta) != STS$K_SUCCESS )
@@ -466,7 +670,8 @@ int		l_hh, l_mm, l_ss, l_i, l_n, l_days;
 **	and of ranges, "0-3,5,8-11" - and builds the affinity mask it names.
 **
 **	An empty list is not admissible: a mask naming no processor would leave the job unable to run
-**	anywhere, which the caller is unlikely to have meant.
+**	anywhere, which the caller is unlikely to have meant. A number is a run of decimal digits, read
+**	by the $SCAN_FAO of StarLet 1.9.1; a sign or a blank before it is not taken.
 **
 **  INPUT PARAMETERS:
 **	a_str	- the list, not NULL.
@@ -486,9 +691,8 @@ int	util$parse_cpulist (
 		)
 {
 cpu_set_t	l_set;
-const char *	l_p;
-long		l_lo, l_hi, l_i;
-char *		l_end;
+size_t		l_p, l_len, l_pos;
+uint32_t	l_lo, l_hi;
 int		l_n;
 
 	if ( (!a_str) || (!*a_str) )
@@ -496,40 +700,43 @@ int		l_n;
 
 	CPU_ZERO(&l_set);
 	l_n	= 0;
-	l_p	= a_str;
+	l_p	= 0;
+	l_len	= strlen(a_str);
 
-	while ( *l_p )
+	/*
+	**  A number is a run of decimal digits below CPU_SETSIZE, the end of a range not below its start;
+	**  "!+" leaves what follows the number to the loop. A comma at the very end is taken, as it was.
+	*/
+	while ( l_p < l_len )
 		{
-		l_lo = strtol(l_p, &l_end, 10);
-
-		if ( (l_end == l_p) || (l_lo < 0) || (l_lo >= CPU_SETSIZE) )
+		if ( !(1 & $SCAN_FAO("!UL{#,#}!+", a_str + l_p, l_len - l_p, &l_pos, 0, CPU_SETSIZE - 1, $U32(&l_lo))) )
 			return	BATCH$_IVCPU;
 
-		l_p	= l_end;
+		l_p	+= l_pos;
 		l_hi	= l_lo;
 
-		if ( *l_p == '-' )
+		if ( a_str[l_p] == '-' )
 			{
-			l_hi = strtol(l_p + 1, &l_end, 10);
+			l_p++;
 
-			if ( (l_end == l_p + 1) || (l_hi < l_lo) || (l_hi >= CPU_SETSIZE) )
+			if ( !(1 & $SCAN_FAO("!UL{#,#}!+", a_str + l_p, l_len - l_p, &l_pos, l_lo, CPU_SETSIZE - 1, $U32(&l_hi))) )
 				return	BATCH$_IVCPU;
 
-			l_p = l_end;
+			l_p += l_pos;
 			}
 
-		for ( l_i = l_lo; l_i <= l_hi; l_i++ )
+		for ( uint32_t l_i = l_lo; l_i <= l_hi; l_i++ )
 			{
-			if ( !CPU_ISSET((int) l_i, &l_set) )
+			if ( !CPU_ISSET(l_i, &l_set) )
 				l_n++;
 
-			CPU_SET((int) l_i, &l_set);
+			CPU_SET(l_i, &l_set);
 			}
 
-		if ( !*l_p )
+		if ( l_p >= l_len )
 			break;
 
-		if ( *l_p != ',' )
+		if ( a_str[l_p] != ',' )
 			return	BATCH$_IVCPU;
 
 		l_p++;
@@ -542,6 +749,161 @@ int		l_n;
 	*a_count	= l_n;
 
 	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Scans one element of a list of queue entries: a number "n" or a range "n-m", each number a run
+**	of decimal digits from 1 up (the $SCAN_FAO of StarLet 1.9.1), the end of a range not below its
+**	start. The parentheses and blanks DCL puts round a list are the caller's to remove, the commas
+**	its to split at.
+**
+**	STRTOUL took a sign, a blank and a junk tail, and wrapped "-5" round to 4294967291.
+**
+**  INPUT PARAMETERS:
+**	a_elem	- the element, zero-terminated, not NULL.
+**
+**  OUTPUT PARAMETERS:
+**	a_from	- receives the first entry, not NULL.
+**	a_to	- receives the last entry, a_from for a single number, not NULL.
+**	a_pos	- receives the offset in the element where the scan stopped. May be NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, or BATCH$_IVENTRY.
+**--
+*/
+int	util$scan_entry (
+		const char *	a_elem,
+		uint32_t *	a_from,
+		uint32_t *	a_to,
+		size_t *	a_pos
+		)
+{
+size_t		l_len = strlen(a_elem), l_pos = 0, l_off;
+uint32_t	l_from, l_to;
+int		l_sts = BATCH$_NORMAL;
+
+	if ( !(1 & $SCAN_FAO("!UL{1,4294967295}!+", a_elem, l_len, &l_pos, $U32(&l_from))) )
+		l_sts = BATCH$_IVENTRY;
+	else if ( l_pos == l_len )
+		l_to = l_from;
+	else if ( a_elem[l_pos] != '-' )
+		l_sts = BATCH$_IVENTRY;
+	else	{
+		l_off = l_pos + 1;
+
+		if ( !(1 & $SCAN_FAO("!UL{#,#}", a_elem + l_off, l_len - l_off, &l_pos, l_from, UINT32_MAX, $U32(&l_to))) )
+			l_sts = BATCH$_IVENTRY;
+
+		l_pos += l_off;
+		}
+
+	if ( a_pos )
+		*a_pos = l_pos;
+
+	if ( $IS_FAILURE(l_sts) )
+		return	l_sts;
+
+	*a_from	= l_from;
+	*a_to	= l_to;
+
+	return	BATCH$_NORMAL;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Scans a line of the file the controller keeps the states of its queues in, as the controller
+**	writes it: "name limit paused", the name a word, the limit and the paused flag unsigned decimal
+**	numbers (the $SCAN_FAO of StarLet 1.9.1). Blanks may lead, separate and trail, a CR may end the
+**	line. A paused flag other than zero means paused, as it did to STRTOL.
+**
+**	The paused state is a decision of the privileged user, and a line that the old code took must
+**	not lose it to a stricter reading. So a line is not simply taken or skipped; *a_what says how
+**	much of it holds:
+**
+**	  UTIL$K_QL_WHOLE	the line as written by the controller, or blanks only (no queue: the
+**				name is empty);
+**	  UTIL$K_QL_TAIL	the three fields hold, something follows them: the fields are to be
+**				used, the tail reported (STRTOL never looked at it);
+**	  UTIL$K_QL_NAME	only the name holds: the queue is to be restored PAUSED, the safe
+**				reading of a state that cannot be read, with the default limit;
+**	  UTIL$K_QL_NONE	not even the name (empty, or longer than its buffer): nothing to use.
+**
+**	A limit outside 1..BATCH$K_MAXJOB is not refused here: the controller replaces it with its own,
+**	as it always has.
+**
+**  INPUT PARAMETERS:
+**	a_line	- the line without its LF, not NULL; no terminating zero needed.
+**	a_len	- its length in bytes.
+**	a_namesz - size of the name buffer, the terminating zero included.
+**
+**  OUTPUT PARAMETERS:
+**	a_name	- receives the name, zero-terminated, for WHOLE, TAIL and NAME; an empty string
+**		  otherwise. Not NULL.
+**	a_lim	- receives the limit for WHOLE and TAIL, 0 for NAME; not NULL.
+**	a_paused - receives 0 or 1 for WHOLE and TAIL, 1 for NAME; not NULL.
+**	a_what	- receives one of the UTIL$K_QL_* above, not NULL.
+**	a_pos	- receives the offset in the line where the scan stopped. May be NULL.
+**
+**  RETURNS:
+**	BATCH$_NORMAL for UTIL$K_QL_WHOLE, BATCH$_IVVALUE for the others.
+**--
+*/
+int	util$scan_queline (
+		const char *	a_line,
+		size_t		a_len,
+		char *		a_name,
+		size_t		a_namesz,
+		uint32_t *	a_lim,
+		uint32_t *	a_paused,
+		int *		a_what,
+		size_t *	a_pos
+		)
+{
+char		l_name [BATCH$K_QUESZ];
+size_t		l_pos = 0, l_head = 0;
+uint32_t	l_lim = 0, l_pau = 0;
+int		l_what;
+
+	/* The fields go to locals first: the scanner writes a field it has read before a later one fails */
+	if ( a_namesz > sizeof(l_name) )
+		a_namesz = sizeof(l_name);
+
+	l_name[0] = '\0';
+
+	if ( 1 & $SCAN_FAO("!0_!/", a_line, a_len, &l_pos) )
+		l_what = UTIL$K_QL_WHOLE;
+	else if ( 1 & $SCAN_FAO("!0_!AZ!_!UL!_!UL!+", a_line, a_len, &l_head, a_namesz, $CHARP(l_name), $U32(&l_lim), $U32(&l_pau)) )
+		{
+		l_pau	= (l_pau) ? 1 : 0;
+		l_what	= (1 & $SCAN_FAO("!0_!/", a_line + l_head, a_len - l_head, &l_pos)) ? UTIL$K_QL_WHOLE : UTIL$K_QL_TAIL;
+		l_pos	+= l_head;
+		}
+	else	{
+		l_pos	= l_head;
+		l_lim	= 0;
+		l_pau	= 1;
+		l_name[0] = '\0';
+		l_what	= (1 & $SCAN_FAO("!0_!AZ!.!+", a_line, a_len, NULL, a_namesz, $CHARP(l_name))) ? UTIL$K_QL_NAME : UTIL$K_QL_NONE;
+
+		if ( l_what == UTIL$K_QL_NONE )
+			{
+			l_name[0]	= '\0';
+			l_pau		= 0;
+			}
+		}
+
+	memcpy(a_name, l_name, strlen(l_name) + 1);
+	*a_lim		= l_lim;
+	*a_paused	= l_pau;
+	*a_what		= l_what;
+
+	if ( a_pos )
+		*a_pos = l_pos;
+
+	return	(l_what == UTIL$K_QL_WHOLE) ? BATCH$_NORMAL : BATCH$_IVVALUE;
 }
 
 /*

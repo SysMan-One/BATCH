@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.C
-**  IDENT:		X-02-02ECO02
-**  REV:		02.02.02
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH
 **
@@ -80,6 +80,8 @@
 **	 3-NOV-2026	RRL	X-02-02ECO03	$MSGREC names the MNEMONIC field of EMSG_RECORD, which UTILITY$ROUTINES
 **				has gained, and leaves it NULL: the 100 records of the table drew a
 **				-Wmissing-field-initializers remark each. No change in what a message says.
+**
+**	29-NOV-2026	RRL	X.02-03	Text of BATCH$_IVVALUE (BATCHMSG.H X.02-03).
 **--
 */
 
@@ -92,8 +94,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X-02-02ECO03"
-#define	__REV__		"02.02.03"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 /*
 **  A single row of the message table. The text is held in an ASCIC container, so its length is
@@ -171,6 +173,7 @@ static	EMSG_RECORD	s_msgtab [] =
 	$MSGREC(BATCH$_MISSVAL,		"MISSVAL, qualifier /!AZ requires a value"					),
 	$MSGREC(BATCH$_IVQVAL,		"IVQVAL, invalid value /RETAIN=!AZ"						),
 	$MSGREC(BATCH$_IVPRIO,		"IVPRIO, the value of /PRIORITY is outside 1..!SL"				),
+	$MSGREC(BATCH$_IVVALUE,		"IVVALUE, !AZ\"!AZ\" is not valid at column !UL"					),
 	$MSGREC(BATCH$_MAXPARM,		"MAXPARM, more than !SL parameters, the excess were discarded"			),
 	$MSGREC(BATCH$_NOPARAM,		"NOPARAM, no script specification was given"					),
 	$MSGREC(BATCH$_EXTRAPARM,	"EXTRAPARM, extraneous command parameter: !AZ"					),

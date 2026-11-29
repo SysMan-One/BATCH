@@ -1,7 +1,7 @@
 #++
 #  MODULE:		CMakeLists.txt (top level)
-#  IDENT:		X.02-02ECO07
-#  REV:			02.02.07
+#  IDENT:		X.02-03
+#  REV:			02.03.00
 #
 #  FACILITY:		BATCH - batch execution subsystem for shell scripts, a functional equivalent of
 #			the OpenVMS batch job queue (SUBMIT / SHOW QUEUE).
@@ -184,6 +184,11 @@
 #	13-NOV-2026	RRL	X.02-02ECO07	BATCH_K_IDENT raised to X.02-02ECO07, version 2.2.7: BATCH with no arguments
 #					by a long path answered BUFOVF instead of its usage, and the values of
 #					/USER and /ENTRY could run over their fields (BATCH.C X.02-02ECO03).
+#
+#	29-NOV-2026	RRL	X.02-03	BATCH_K_IDENT raised to X.02-03, version 2.3.0: numbers, lists of entries
+#					and processors, delta times and the file of the queue states are parsed
+#					by the $SCAN_FAO of StarLet 1.9.1 (UTIL.C X.02-03); StarLet 1.9.1 or later
+#					is required.
 #--
 #
 
@@ -194,7 +199,7 @@ cmake_minimum_required(VERSION 3.16)
 #  and is the one place of the ident: packaging/build.sh and the release workflow read this very line,
 #  and the version of the project is made of it below. It is set before PROJECT() for that reason.
 #
-set(BATCH_K_IDENT	"X.02-02ECO07"	CACHE STRING	"Product revision identification")
+set(BATCH_K_IDENT	"X.02-03"	CACHE STRING	"Product revision identification")
 
 #
 #  The version of the project, BATCH_K_VERSION, follows from the ident as the REV of a module does:
@@ -392,7 +397,9 @@ target_compile_options(batch_options INTERFACE
 #  rather than under a condition.  Saying so at configuration time is better than a diagnostic from
 #  the compiler halfway through the build.
 #
-find_package(StarLet 1.0 REQUIRED)
+#  StarLet 1.9.1 at least: the text parsing is done by its $SCAN_FAO (UTIL.C X.02-03).
+#
+find_package(StarLet 1.9.1 REQUIRED)
 find_package(HELP REQUIRED)
 
 #  The librarian, wanted to translate the source of the help library

@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHD.C
-**  IDENT:		X.02-02ECO07
-**  REV:		02.02.07
+**  IDENT:		X.02-03
+**  REV:		02.03.00
 **
 **  FACILITY:		BATCH
 **
@@ -276,6 +276,22 @@
 **	13-NOV-2026	RRL	X.02-02ECO07	Revision raised with the product (2.2.7) for BATCH.C X.02-02ECO03: the usage
 **				text of BATCH by a long path, and the values of /USER and /ENTRY copied with
 **				their length checked. No change of code.
+**
+**	29-NOV-2026	RRL	X.02-03	Numbers and the file of the queue states are read by the $SCAN_FAO of StarLet 1.9.1:
+**				- /JOB_LIMIT and /LOG_RETAIN are read by UTIL$SCAN_NUM0 in the notation of a
+**				  CLI$K_NUM qualifier, decimal, octal or hex ("010" is 8, "0x10" is 16; ATOI
+**				  made them 10 and 0, and 4294967298 was 2); the limit of /QUEUE=name:n, a
+**				  string, is a decimal number read whole by UTIL$SCAN_UINT. A value that is not
+**				  stops the start with BATCH$_IVVALUE and the column. A number out of the limits still becomes the default, as
+**				  the manual says of /JOB_LIMIT; the limit of a queue named twice is checked
+**				  too, where "slow:" or "slow:x" had set it to 0;
+**				- S_BATCHD$QUE_LOAD: a line of queues.dat is scanned by UTIL$SCAN_QUELINE,
+**				  "name limit paused" as S_BATCHD$QUE_SAVE writes it (STRTOL took a sign, a
+**				  junk word and a missing field as 0, and cut a name too long). A line that is
+**				  not is named by BATCH$_IVVALUE with the column and used as far as it holds,
+**				  so that a pause is never lost: junk after the fields is reported and the
+**				  fields used, a line of which only the name holds restores the queue paused,
+**				  a line without a name is skipped.
 **--
 */
 
@@ -316,8 +332,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHD"
-#define	__IDENT__	"X.02-02ECO07"
-#define	__REV__		"02.02.07"
+#define	__IDENT__	"X.02-03"
+#define	__REV__		"02.03.00"
 
 #define	BATCHD$K_JRNNAME	"journal.dat"		/* File name of the queue journal 					*/
 #define	BATCHD$K_QUENAME	"queues.dat"		/* File the states of the queues are kept in 				*/
@@ -329,6 +345,7 @@
 #define	BATCHD$K_LOGNAME	"batchd.log" /* File name of the job controller log */
 #define	BATCHD$K_LOGMAX		(1024 * 1024) /* Size at which the log is rewound, bytes */
 #define	BATCHD$K_LOGKEEP	7 /* Days a job log left behind is kept, zero disables the sweep */
+#define	BATCHD$K_MAXLOGKEEP	3650 /* The longest /LOG_RETAIN, in days				*/
 #define	BATCHD$K_SWEEPSEC	3600 /* Seconds between one sweep of the log directory and the next */
 #define	BATCHD$K_MAXCONN	64 /* Connections served at one time */
 #define	BATCHD$K_CONNTMO	30 /* Seconds a connection may make no progress before it is dropped */
@@ -793,8 +810,13 @@ int	l_fd, l_sts = BATCH$_NORMAL;
 static	int	s_batchd$que_load (void)
 {
 BATCHD$QUEUE *	l_que;
-char		l_spec [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64], l_name [BATCH$K_QUESZ];
+char		l_spec [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64], l_name [BATCH$K_QUESZ],
+		l_where [BATCH$K_PATHSZ + 32];
 int		l_fd, l_lim, l_pau, l_n = 0;
+uint32_t	l_lim32, l_pau32;
+size_t		l_len, l_pos;
+unsigned	l_lineno = 0;
+int		l_what;
 char		l_ch;
 
 	if ( $IS_FAILURE(util$mkfspec(l_spec, sizeof(l_spec), "!AZ/!AZ",
@@ -813,35 +835,31 @@ char		l_ch;
 			}
 
 		l_line[l_n]	= '\0';
+		l_len		= (size_t) l_n;
 		l_n		= 0;
-
-		l_name[0] = '\0';
-		l_lim	= 0;
-		l_pau	= 0;
+		l_lineno++;
 
 		/*
-		**  The line is taken apart here rather than by SSCANF: this subsystem includes no STDIO
-		**  at all, and a routine of it that compiles only because its declaration arrived by some
-		**  other header is not a thing to depend upon.
+		**  The line is "name limit paused", as S_BATCHD$QUE_SAVE writes it, scanned by
+		**  UTIL$SCAN_QUELINE. STRTOL took a sign, a junk word and a missing field (as 0) without a
+		**  word, and cut a name too long. A line that is not as written is named, with the column,
+		**  and used as far as it holds - a pause is never lost to the stricter reading: junk after
+		**  the three fields is reported and the fields are used; a line of which only the name
+		**  holds restores the queue paused; one without even a name is skipped.
 		*/
-		{
-		char *	l_p = l_line;
-		char *	l_w = l_name;
-
-		while ( (*l_p == ' ') || (*l_p == '\t') )
-			l_p++;
-
-		while ( (*l_p) && (*l_p != ' ') && (l_w < l_name + sizeof(l_name) - 1) )
-			*l_w++ = *l_p++;
-
-		*l_w = '\0';
+		if ( $IS_FAILURE(util$scan_queline(l_line, l_len, l_name, sizeof(l_name), &l_lim32, &l_pau32, &l_what, &l_pos)) )
+			{
+			util$mkfspec(l_where, sizeof(l_where), "!AZ line !UL: ",
+					(const fao_prm_t []) { (fao_prm_t) l_spec, (fao_prm_t) l_lineno }, 2);
+			$PUTMSG_FAO(BATCH$_IVVALUE, l_where, l_line, (unsigned) l_pos + 1);
+			}
 
 		if ( !l_name[0] )
 			continue;
 
-		l_lim = (int) strtol(l_p, &l_p, 10);
-		l_pau = (int) strtol(l_p, &l_p, 10);
-		}
+		/* A limit past the ceiling is left to S_BATCHD$QUE_ADD to replace, as a negative one was */
+		l_lim	= (l_lim32 > BATCH$K_MAXJOB) ? 0 : (int) l_lim32;
+		l_pau	= (int) l_pau32;
 
 		if ( $IS_SUCCESS(s_batchd$que_by_name(l_name, &l_que)) )
 			{
@@ -3481,6 +3499,8 @@ char		l_log [BATCH$K_PATHSZ];
 int		l_logfd = -1;
 int		l_lfd, l_rc, l_dirty, l_cdirty, l_reaped, l_sched, l_fg, l_i, l_n;
 int		l_nfd, l_ready, l_sts, l_swept;
+uint32_t	l_num;
+size_t		l_pos;
 
 	l_fg = 0;
 
@@ -3553,8 +3573,23 @@ int		l_nfd, l_ready, l_sts, l_swept;
 	if ( $IS_SUCCESS(__cli$get_value(l_clictx, &s_quals[BATCHD$K_QQUEUE], &l_val)) )
 		util$mkfspec(g_queue, sizeof(g_queue), "!AC", (const fao_prm_t []) { (fao_prm_t) &l_val }, 1);
 
+	/*
+	**  The CLI$K_NUM values are read by UTIL$SCAN_NUM0 in the notation the CLI services check them
+	**  in, decimal, octal or hex; a sign stops the start, with the column. ATOI read them as decimal:
+	**  "0x10" was 0, "010" was 10 and 4294967298 was 2. A number out of the limits is still replaced
+	**  by the default, as the manual says of /JOB_LIMIT.
+	*/
 	if ( $IS_SUCCESS(__cli$get_value(l_clictx, &s_quals[BATCHD$K_QJOBLIM], &l_val)) )
-		g_joblim = atoi($ASCPTR(&l_val));
+		{
+		if ( $IS_FAILURE(util$scan_num0($ASCPTR(&l_val), $ASCLEN(&l_val), 0, UINT32_MAX, &l_num, &l_pos)) )
+			{
+			$PUTMSG_FAO(BATCH$_IVVALUE, "/JOB_LIMIT=", $ASCPTR(&l_val), (unsigned) l_pos + 1);
+
+			return	EXIT_FAILURE;
+			}
+
+		g_joblim = ((l_num < 1) || (l_num > BATCH$K_MAXJOB)) ? BATCH$K_DEFJOBLIM : (int) l_num;
+		}
 
 	/* A qualifier that bears no value is tested for presence alone */
 	if ( $IS_SUCCESS(__cli$get_value(l_clictx, &s_quals[BATCHD$K_QFOREGND], NULL)) )
@@ -3564,10 +3599,16 @@ int		l_nfd, l_ready, l_sts, l_swept;
 		g_verbose = 1;
 
 	if ( $IS_SUCCESS(__cli$get_value(l_clictx, &s_quals[BATCHD$K_QLOGKEEP], &l_val)) )
-		g_logkeep = atoi($ASCPTR(&l_val));
+		{
+		if ( $IS_FAILURE(util$scan_num0($ASCPTR(&l_val), $ASCLEN(&l_val), 0, UINT32_MAX, &l_num, &l_pos)) )
+			{
+			$PUTMSG_FAO(BATCH$_IVVALUE, "/LOG_RETAIN=", $ASCPTR(&l_val), (unsigned) l_pos + 1);
 
-	if ( (g_logkeep < 0) || (g_logkeep > 3650) )
-		g_logkeep = BATCHD$K_LOGKEEP;
+			return	EXIT_FAILURE;
+			}
+
+		g_logkeep = (l_num > BATCHD$K_MAXLOGKEEP) ? BATCHD$K_LOGKEEP : (int) l_num;
+		}
 
 	/*
 	**  The pool of processors. The list is verified here, at the start, rather than when the first
@@ -3635,9 +3676,6 @@ int		l_nfd, l_ready, l_sts, l_swept;
 			}
 		}
 
-	if ( (g_joblim < 1) || (g_joblim > BATCH$K_MAXJOB) )
-		g_joblim = BATCH$K_DEFJOBLIM;
-
 	/*
 	**  The queues. The default one always exists and takes the job limit of the controller; those
 	**  named by /QUEUE are added beside it, and a name without a limit of its own takes the same one:
@@ -3653,7 +3691,7 @@ int		l_nfd, l_ready, l_sts, l_swept;
 	if ( $IS_SUCCESS(__cli$get_value(l_clictx, &s_quals[BATCHD$K_QQUEUE], &l_val)) )
 		{
 		BATCHD$QUEUE *	l_que;
-		char		l_work [BATCH$K_PATHSZ], *l_p, *l_qnext, *l_colon;
+		char		l_work [BATCH$K_PATHSZ], l_work2 [BATCH$K_PATHSZ + 16], *l_p, *l_qnext, *l_colon;
 
 		__util$asc2str(&l_val, l_work);
 
@@ -3674,13 +3712,33 @@ int		l_nfd, l_ready, l_sts, l_swept;
 			if ( (!*l_p) || (g_quecnt >= BATCH$K_MAXQUE) )
 				continue;
 
+			l_num = (uint32_t) g_joblim;
+
+			/*
+			**  The limit of a queue is read as /JOB_LIMIT is, and one out of the limits is the limit of
+			**  the controller. ATOI made "slow:" and "slow:x" a limit of 0, which a queue named twice
+			**  kept: it was never checked there.
+			*/
 			if ( (l_colon = strchr(l_p, ':')) )
+				{
 				*l_colon++ = '\0';
+
+				if ( $IS_FAILURE(util$scan_uint(l_colon, strlen(l_colon), 0, UINT32_MAX, &l_num, &l_pos)) )
+					{
+					util$mkfspec(l_work2, sizeof(l_work2), "/QUEUE=!AZ:", (const fao_prm_t []) { (fao_prm_t) l_p }, 1);
+					$PUTMSG_FAO(BATCH$_IVVALUE, l_work2, l_colon, (unsigned) l_pos + 1);
+
+					return	EXIT_FAILURE;
+					}
+
+				if ( (l_num < 1) || (l_num > BATCH$K_MAXJOB) )
+					l_num = (uint32_t) g_joblim;
+				}
 
 			if ( $IS_SUCCESS(s_batchd$que_by_name(l_p, &l_que)) )
 				{
 				if ( l_colon )
-					l_que->qe_joblim = atoi(l_colon);
+					l_que->qe_joblim = (int) l_num;
 
 				continue;
 				}
@@ -3688,10 +3746,7 @@ int		l_nfd, l_ready, l_sts, l_swept;
 			util$mkfspec(g_queues[g_quecnt].qe_name, sizeof(g_queues[0].qe_name), "!AZ",
 					(const fao_prm_t []) { (fao_prm_t) l_p }, 1);
 
-			g_queues[g_quecnt].qe_joblim = (l_colon) ? atoi(l_colon) : g_joblim;
-
-			if ( (g_queues[g_quecnt].qe_joblim < 1) || (g_queues[g_quecnt].qe_joblim > BATCH$K_MAXJOB) )
-				g_queues[g_quecnt].qe_joblim = g_joblim;
+			g_queues[g_quecnt].qe_joblim = (int) l_num;
 
 			g_quecnt++;
 			}

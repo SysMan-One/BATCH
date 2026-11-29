@@ -760,6 +760,16 @@ donnée en français.
 
 > La liste de `/LCORE` nomme un processeur inexistant. Elle est vérifiée au démarrage.
 
+**BATCH-E-IVVALUE**, *origine*"*valeur*" is not valid at column *n*
+
+> L'origine est un qualificatif ou une ligne de `queues.dat`. Un nombre ne prend ni signe, ni blanc,
+> ni rien après son dernier chiffre. La valeur d'un qualificatif comme `/TIMEOUT` ou `/JOB_LIMIT`
+> peut être décimale, octale avec un zéro en tête (`010` vaut 8) ou hexadécimale avec `0x` (`0x10`
+> vaut 16) ; les autres nombres sont décimaux.
+> La colonne désigne le premier caractère refusé, ou le début d'un nombre trop grand. D'une ligne de `queues.dat`, le contrôleur prend
+> ce qu'il peut lire : ce qui suit les trois champs est seulement signalé, une ligne dont seul le nom
+> se lit rétablit la file suspendue (`batch queue nom /RESUME` la relance), une ligne sans nom est sautée.
+
 **BATCH-E-LOGSPEC**, the job log specification cannot be constructed
 
 > Le plus souvent : un nom de travail portant une barre oblique ou un renvoi au répertoire parent.
