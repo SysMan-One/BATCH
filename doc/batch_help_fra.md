@@ -321,7 +321,10 @@ La liste s'écrit comme DCL les écrit : nombres et intervalles séparés
 par des virgules, les parenthèses facultatives -- `1,3,4` aussi bien
 que `(1,3-5)`. Chaque élément est appliqué quel qu'ait été le sort
 des précédents, et la commande se termine sur un échec si l'un d'eux
-a échoué.
+a échoué. Un numéro seul est demandé tel quel ; un intervalle agit sur
+les entrées que la file contient, si bien que `1-4294967295` désigne
+toutes les entrées présentes, et un intervalle qui n'en contient
+aucune donne NOENTRANGE.
 
 Si le travail s'exécute, le signal est envoyé à tout son groupe de
 processus et le travail passe dans l'état Aborting ; l'entrée est

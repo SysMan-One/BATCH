@@ -326,7 +326,10 @@ BATCH DELETE entry-list
 The list is written as DCL writes one: numbers and ranges separated
 by commas, the parentheses optional -- `1,3,4` and `(1,3-5)` alike.
 Every element is applied whatever became of those before it, and the
-command exits with a failure status if any of them failed.
+command exits with a failure status if any of them failed. A single
+number is asked after as it is; a range acts on the entries the queue
+holds within it, so `1-4294967295` means every entry there is, and a
+range that holds none is NOENTRANGE.
 
 If the job is executing, the signal is sent to its whole process
 group and the job passes into the Aborting state; the entry is

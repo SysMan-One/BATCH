@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.H
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO01
+**  REV:		02.03.01
 **
 **  FACILITY:		BATCH
 **
@@ -69,6 +69,10 @@
 **
 **	29-NOV-2026	RRL	X.02-03	Condition BATCH$_IVVALUE: a number of a qualifier or a line of the file of the
 **				queue states that the $SCAN_FAO of StarLet 1.9.1 refuses, with the column.
+**
+**	29-NOV-2026	RRL	X.02-03ECO01 Conditions BATCH$_NOENTRANGE, a range of entries the queue holds no entry
+**				of, and BATCH$_QUELINELONG, a line of the file of the queue states too long
+**				to be read whole.
 **--
 */
 
@@ -80,8 +84,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03"
-#define	__REV__		"02.03.00"
+#define	__IDENT__	"X.02-03ECO01"
+#define	__REV__		"02.03.01"
 
 /*
 **  The layout of a condition value, the severity codes STS$K_* and the macros $FAC, $MSG, $SEV,
@@ -206,6 +210,8 @@
 #define	BATCH$_NOPARAM		$BATCH_COND( 95, STS$K_ERROR)	/* Required parameter missing 					*/
 #define	BATCH$_EXTRAPARM	$BATCH_COND( 96, STS$K_ERROR)	/* Extraneous command parameter 				*/
 #define	BATCH$_IVVALUE		$BATCH_COND(122, STS$K_ERROR)	/* A value is not what it must be, the column is given	*/
+#define	BATCH$_NOENTRANGE	$BATCH_COND(123, STS$K_WARN)	/* No entry of the queue lies within a range		*/
+#define	BATCH$_QUELINELONG	$BATCH_COND(124, STS$K_WARN)	/* A line of the queue states is too long, kept paused	*/
 #define	BATCH$_NOSUCHTOPIC	$BATCH_COND(101, STS$K_ERROR)	/* No such help topic */
 #define	BATCH$_IVENTRY		$BATCH_COND( 67, STS$K_ERROR)	/* Entry specification is not a number */
 #define	BATCH$_PURGED		$BATCH_COND(106, STS$K_SUCCESS)	/* Entries of finished jobs removed */

@@ -1,7 +1,7 @@
 #++
 #  MODULE:		CMakeLists.txt (top level)
-#  IDENT:		X.02-03
-#  REV:			02.03.00
+#  IDENT:		X.02-03ECO01
+#  REV:			02.03.01
 #
 #  FACILITY:		BATCH - batch execution subsystem for shell scripts, a functional equivalent of
 #			the OpenVMS batch job queue (SUBMIT / SHOW QUEUE).
@@ -189,6 +189,11 @@
 #					and processors, delta times and the file of the queue states are parsed
 #					by the $SCAN_FAO of StarLet 1.9.1 (UTIL.C X.02-03); StarLet 1.9.1 or later
 #					is required.
+#
+#	29-NOV-2026	RRL	X.02-03ECO01	BATCH_K_IDENT raised to X.02-03ECO01, version 2.3.1: a range of entries
+#					acts on the entries the queue holds (BATCH.C X.02-03ECO01); queues.dat
+#					is read with no journal, by lines of any length, the last one with or
+#					without its LF (BATCHD.C X.02-03ECO01).
 #--
 #
 
@@ -199,7 +204,7 @@ cmake_minimum_required(VERSION 3.16)
 #  and is the one place of the ident: packaging/build.sh and the release workflow read this very line,
 #  and the version of the project is made of it below. It is set before PROJECT() for that reason.
 #
-set(BATCH_K_IDENT	"X.02-03"	CACHE STRING	"Product revision identification")
+set(BATCH_K_IDENT	"X.02-03ECO01"	CACHE STRING	"Product revision identification")
 
 #
 #  The version of the project, BATCH_K_VERSION, follows from the ident as the REV of a module does:

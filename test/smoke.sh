@@ -1,8 +1,8 @@
 #!/bin/bash
 #++
 #  MODULE:		SMOKE.SH
-#  IDENT:		X-02-02ECO03
-#  REV:			02.02.02
+#  IDENT:		X.02-03ECO01
+#  REV:			02.03.01
 #
 #  FACILITY:		BATCH
 #
@@ -117,6 +117,14 @@
 #	11-NOV-2026	CLD	X-02-02ECO03 "not the privileged user, /USER is not exercised" was said
 #					to root as well, after the /USER checks had passed: its test was
 #					[ "1" = "0" ] rather than the user id.
+#
+#	29-NOV-2026	RRL	X.02-03ECO01 Checks of the file of the queue states and of a range of entries: the
+#					pauses it records are restored with no journal (TheWorks 48-111); a line
+#					over 95 characters is not split into a second queue, and is restored
+#					paused, and a last line without its LF is read (48-110); DELETE
+#					1-4294967295 acts on the entries there are and ends at once, and a range
+#					that holds none is NOENTRANGE (48-109). The User's Guides are to speak of
+#					NOENTRANGE and QUELINELONG.
 #--
 #
 
@@ -1235,6 +1243,75 @@ l_check $? "each queue has a limit of its own, and an unknown queue is refused"
 
 
 #
+#  The file of the queue states, queues.dat, is read whatever became of the journal, by lines of any
+#  length, the last one with or without its LF. A pause it records is the decision of the privileged
+#  user and is never lost to the reading: with no journal at all it was lost at start (and the next
+#  save wrote the loss over it); a line over 95 characters was cut in two and its rest read as a
+#  queue of its own; a last line without its LF was not read. A line too long to be read whole may
+#  have been cut within a field, so its queue is restored paused - here "long", whose flag is a 1
+#  after a hundred zeros, and which read as open when cut after the zeros.
+#
+mkdir -p "${g_root}/qsrun"
+
+{
+	printf 'slow 1 1'
+	printf '%100s' ''
+	printf 'ghost 2 0\nlong 4 '
+	printf '0%.0s' $(seq 1 100)
+	printf '1\nfast 3 1'
+} > "${g_root}/qsrun/queues.dat"
+
+"${g_batchd}" /FOREGROUND "/ROOT=${g_root}/qsrun" >"${g_root}/qsrun/log.txt" 2>&1 &
+l_spid=$!
+
+l_n=0
+while [ "${l_n}" -lt 25 ] ; do
+	[ -S "${g_root}/qsrun/batch.sock" ] && break
+	l_n=`expr ${l_n} + 1`
+	sleep 0.4
+done
+
+BATCH_ROOT="${g_root}/qsrun" "${g_batch}" show /queues >"${g_root}/qsrun/queues.txt" 2>&1
+
+grep -q "^ slow  *1 .* paused$" "${g_root}/qsrun/queues.txt" \
+	&& grep -q "^ long  *4 .* paused$" "${g_root}/qsrun/queues.txt" \
+	&& grep -q "^ fast  *3 .* paused$" "${g_root}/qsrun/queues.txt" \
+	&& ! grep -q "ghost" "${g_root}/qsrun/queues.txt" \
+	&& [ "`grep -c QUELINELONG "${g_root}/qsrun/log.txt"`" = "2" ]
+l_check $? "queues.dat is read with no journal, a long line is one queue and kept paused, a last line needs no LF"
+
+#
+#  A range is applied to the entries the queue holds, not to every number in it: 1-4294967295 was
+#  some four thousand million requests. It ends at once and takes every entry; a range that holds
+#  none is said to, and the command fails; a single number is still asked after as it is.
+#
+for l_i in 1 2 3 ; do
+	BATCH_ROOT="${g_root}/qsrun" "${g_batch}" submit "${g_root}/scripts/ok.sh" /HOLD /QUEUE=slow \
+		>/dev/null 2>&1
+done
+
+BATCH_ROOT="${g_root}/qsrun" timeout 20 "${g_batch}" delete 1-4294967295 /NOCONFIRM \
+	>"${g_root}/qsrun/range.txt" 2>&1
+l_sts=$?
+
+BATCH_ROOT="${g_root}/qsrun" "${g_batch}" delete 10-20 /NOCONFIRM >"${g_root}/qsrun/none.txt" 2>&1
+l_nsts=$?
+
+BATCH_ROOT="${g_root}/qsrun" "${g_batch}" delete 15 /NOCONFIRM >"${g_root}/qsrun/one.txt" 2>&1
+l_osts=$?
+
+l_left=`BATCH_ROOT="${g_root}/qsrun" "${g_batch}" show /all 2>/dev/null | grep -c "Holding"`
+
+kill "${l_spid}" 2>/dev/null
+wait "${l_spid}" 2>/dev/null
+
+[ "${l_sts}" = "0" ] && [ "`grep -c ENTDELETED "${g_root}/qsrun/range.txt"`" = "3" ] && [ "${l_left}" = "0" ] \
+	&& [ "${l_nsts}" != "0" ] && grep -q "NOENTRANGE, no queue entry lies within 10-20" "${g_root}/qsrun/none.txt" \
+	&& [ "${l_osts}" != "0" ] && grep -q "NOSUCHENT" "${g_root}/qsrun/one.txt"
+l_check $? "a range of entries acts on the entries there are, and one that holds none is NOENTRANGE"
+
+
+#
 #  A qualifier is /name or --name, and nothing else. The single hyphen was withdrawn by the CLI
 #  services, and this utility must agree with them: were an argument taken for a qualifier here and
 #  refused as a name there, the diagnostic would speak of something the user did not write.
@@ -1389,7 +1466,7 @@ for l_lang in rus fra ; do
 
 	for l_name in SUBMIT SHOW DELETE RELEASE PURGE SYNC QUEUE ANALYZE "SET ENTRY" \
 			PURGED NOTCONF NOSUCHQUE SCRIPTCHG SCRIPTDEV QUEORPHAN SYNCFAIL SYNCTMO \
-			ENTMODIFIED NOTMODIFIABLE NOTHINGSET NOPRIVQUE ; do
+			ENTMODIFIED NOTMODIFIABLE NOTHINGSET NOPRIVQUE NOENTRANGE QUELINELONG ; do
 		grep -q "${l_name}" "${g_srcdir}/doc/batch_users_guide_${l_lang}.md" \
 			|| l_missing="${l_missing} ${l_name}"
 	done

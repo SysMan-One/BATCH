@@ -985,7 +985,10 @@ Deletes a queue entry, terminating the job if it is executing.
     Specifies the entries, as displayed by the `SUBMIT` and `SHOW` commands. A list is written as
     DCL writes one: numbers and ranges separated by commas, the parentheses optional — `1,3,4` and
     `(1,3-5)` alike. Every element is applied whatever became of those before it, and the command
-    exits with a failure status if any of them failed.
+    exits with a failure status if any of them failed. A single number is asked after as it is
+    (`NOSUCHENT` if it is not in the queue); a range acts on the entries the queue holds within it
+    when the first range of the list is reached, so `1-4294967295` means every entry there is, and a range that holds
+    none is `NOENTRANGE`.
 
 ### Qualifier
 
@@ -1532,6 +1535,12 @@ string, `!UL` or `!SL` for a number, `!8XL` for a hexadecimal value - marks wher
 
     *User action:* Verify the entry number with SHOW /ALL. An entry of a job that completed has left the queue.
 
+**NOENTRANGE**, warning
+
+    no queue entry lies within !UL-!UL
+
+    *User action:* A range of a list acts on the entries the queue holds, and this one holds none. Verify the numbers with SHOW /ALL. The command exits with a failure status.
+
 **NOPRIV**, error
 
     entry !UL belongs to uid=!SL, access denied
@@ -1786,6 +1795,12 @@ string, `!UL` or `!SL` for a number, `!8XL` for a hexadecimal value - marks wher
     !AZ"!AZ" is not valid at column !UL
 
     *User action:* A number takes no sign, no blank and nothing after its last digit. The value of a qualifier such as `/TIMEOUT` or `/JOB_LIMIT` may be decimal, octal with a leading zero (`010` is 8) or hexadecimal with `0x` (`0x10` is 16); other numbers - the limit in `/QUEUE=name:n`, an entry, a processor, a field of a delta time - are decimal. The column points at the first character that is not taken, or at the start of a number too large. For a line of `queues.dat` the controller uses what it can read: junk after the three fields is only reported, a line of which only the queue name can be read restores that queue paused (resume it with BATCH QUEUE name /RESUME), a line without a name is skipped. Correct or delete the line.
+
+**QUELINELONG**, warning
+
+    !AZ line !UL is longer than !UL characters, a queue it names is restored paused
+
+    *User action:* The controller writes short lines to `queues.dat`; a long one was edited by hand or damaged. The first 95 characters are read and the rest of the line is skipped. A field may have been cut, so the queue is restored paused. Correct the line, then resume the queue with BATCH QUEUE name /RESUME.
 
 **MAXPARM**, warning
 

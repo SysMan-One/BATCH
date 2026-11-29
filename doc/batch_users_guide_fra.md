@@ -513,6 +513,10 @@ Retire des entrées, en terminant les travaux en cours.
 BATCH DELETE liste-d-entrées [/CONFIRM]
 ```
 
+Un numéro seul est demandé tel quel (`NOSUCHENT` s'il n'est pas dans la file) ; un intervalle agit
+sur les entrées que la file contient quand la commande atteint le premier intervalle : `1-4294967295` désigne toutes les
+entrées présentes, et un intervalle qui n'en contient aucune donne `NOENTRANGE`.
+
 ## BATCH RELEASE
 
 Libère un travail de l'état Holding.
@@ -658,6 +662,11 @@ donnée en français.
 > L'entrée nommée n'existe pas. Elle a pu s'en aller entre-temps : une entrée dont le travail a
 > réussi quitte la file. Vérifiez par `BATCH SHOW /ALL`.
 
+**BATCH-W-NOENTRANGE**, no queue entry lies within *n*-*m*
+
+> Un intervalle d'une liste agit sur les entrées que la file contient, et celui-ci n'en contient
+> aucune. Vérifiez les numéros par `BATCH SHOW /ALL`. La commande se termine sur un échec.
+
 **BATCH-E-NOSUCHQUE**, there is no queue named *nom*
 
 > La file nommée n'est pas une de celles dont le contrôleur a été informé. `BATCH SHOW /QUEUES` les
@@ -769,6 +778,12 @@ donnée en français.
 > La colonne désigne le premier caractère refusé, ou le début d'un nombre trop grand. D'une ligne de `queues.dat`, le contrôleur prend
 > ce qu'il peut lire : ce qui suit les trois champs est seulement signalé, une ligne dont seul le nom
 > se lit rétablit la file suspendue (`batch queue nom /RESUME` la relance), une ligne sans nom est sautée.
+
+**BATCH-W-QUELINELONG**, *fichier* line *n* is longer than *m* characters, a queue it names is restored paused
+
+> Le contrôleur écrit des lignes courtes dans `queues.dat` ; une ligne longue a été modifiée à la main
+> ou abîmée. Les 95 premiers caractères sont lus, le reste de la ligne est sauté. Un champ a pu être
+> coupé : la file est donc rétablie suspendue. Corrigez la ligne, puis `batch queue nom /RESUME`.
 
 **BATCH-E-LOGSPEC**, the job log specification cannot be constructed
 

@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHD.C
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO01
+**  REV:		02.03.01
 **
 **  FACILITY:		BATCH
 **
@@ -292,6 +292,19 @@
 **				  so that a pause is never lost: junk after the fields is reported and the
 **				  fields used, a line of which only the name holds restores the queue paused,
 **				  a line without a name is skipped.
+**
+**	29-NOV-2026	RRL	X.02-03ECO01 S_BATCHD$QUE_LOAD reads queues.dat by lines of any length, the last one
+**				with or without its LF (TheWorks 48-110). A line longer than its buffer, 95
+**				characters, was cut in two and the rest read as a line of its own, which could
+**				add a queue of a name nobody gave; it is now read as far as the buffer holds,
+**				the rest passed over, reported as BATCH$_QUELINELONG, and the queue it names
+**				restored paused - a field may have been cut. A last line without an LF was
+**				not read at all, and the pause it recorded lost; it is read now. A failed read
+**				is reported as BATCH$_IOERR, the line it ends kept paused; a file that is there
+**				and cannot be opened is reported as BATCH$_OPENIN, where it was passed over.
+**				The file is read before the journal is opened, not after its header was read
+**				(TheWorks 48-111): with no journal, or one that cannot be read, every recorded
+**				pause and limit was lost at start, and then overwritten by the next save.
 **--
 */
 
@@ -332,8 +345,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHD"
-#define	__IDENT__	"X.02-03"
-#define	__REV__		"02.03.00"
+#define	__IDENT__	"X.02-03ECO01"
+#define	__REV__		"02.03.01"
 
 #define	BATCHD$K_JRNNAME	"journal.dat"		/* File name of the queue journal 					*/
 #define	BATCHD$K_QUENAME	"queues.dat"		/* File the states of the queues are kept in 				*/
@@ -812,9 +825,10 @@ static	int	s_batchd$que_load (void)
 BATCHD$QUEUE *	l_que;
 char		l_spec [BATCH$K_PATHSZ], l_line [BATCH$K_QUESZ + 64], l_name [BATCH$K_QUESZ],
 		l_where [BATCH$K_PATHSZ + 32];
-int		l_fd, l_lim, l_pau, l_n = 0;
+int		l_fd, l_lim, l_pau, l_n = 0, l_long = 0;
 uint32_t	l_lim32, l_pau32;
 size_t		l_len, l_pos;
+ssize_t		l_rc;
 unsigned	l_lineno = 0;
 int		l_what;
 char		l_ch;
@@ -823,16 +837,44 @@ char		l_ch;
 				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_QUENAME }, 2)) )
 		return	BATCH$_NORMAL;
 
+	/* No file is no state kept; a file that is there and cannot be read is said so */
 	if ( 0 > (l_fd = open(l_spec, O_RDONLY)) )
-		return	BATCH$_NORMAL;
-
-	while ( 1 == read(l_fd, &l_ch, 1) )
 		{
-		if ( (l_ch != '\n') && (l_n < (int) sizeof(l_line) - 1) )
+		if ( errno != ENOENT )
+			$PUTMSG_FAO(BATCH$_OPENIN, l_spec, l_fd, errno, strerror(errno));
+
+		return	BATCH$_NORMAL;
+		}
+
+	/*
+	**  A line ends at an LF or at the end of the file, a last line without its LF being a line as
+	**  well. What does not fit in the buffer is passed over up to the end of the line, and the line
+	**  is marked: it is not cut into two, the rest of it read as a line of its own.
+	*/
+	for ( ;; )
+		{
+		if ( 0 > (l_rc = read(l_fd, &l_ch, 1)) )
 			{
-			l_line[l_n++] = l_ch;
+			if ( errno == EINTR )
+				continue;
+
+			/* The line it ends may have been cut within a field, as a long one may: it is kept paused */
+			$PUTMSG_FAO(BATCH$_IOERR, "read", (int) l_rc, errno, strerror(errno));
+			l_long = 2;
+			}
+
+		if ( (l_rc == 1) && (l_ch != '\n') )
+			{
+			if ( l_n < (int) sizeof(l_line) - 1 )
+				l_line[l_n++] = l_ch;
+			else	l_long = 1;
+
 			continue;
 			}
+
+		/* The end of the file, or a failure, right after an LF: nothing is left over */
+		if ( (l_rc != 1) && (!l_n) && (!l_long) )
+			break;
 
 		l_line[l_n]	= '\0';
 		l_len		= (size_t) l_n;
@@ -854,22 +896,34 @@ char		l_ch;
 			$PUTMSG_FAO(BATCH$_IVVALUE, l_where, l_line, (unsigned) l_pos + 1);
 			}
 
-		if ( !l_name[0] )
-			continue;
-
-		/* A limit past the ceiling is left to S_BATCHD$QUE_ADD to replace, as a negative one was */
-		l_lim	= (l_lim32 > BATCH$K_MAXJOB) ? 0 : (int) l_lim32;
-		l_pau	= (int) l_pau32;
-
-		if ( $IS_SUCCESS(s_batchd$que_by_name(l_name, &l_que)) )
+		/*
+		**  A line too long to be read whole, or one a failed read ended: what was read may end within
+		**  a field, and a paused flag of "000...01" cut after its zeros reads as open. In doubt the
+		**  queue stays paused.
+		*/
+		if ( l_long )
 			{
-			/* Named on the command line as well: only the paused state is restored */
-			l_que->qe_paused = l_pau;
+			if ( l_long == 1 )
+				$PUTMSG_FAO(BATCH$_QUELINELONG, l_spec, l_lineno, (unsigned) sizeof(l_line) - 1);
 
-			continue;
+			l_long	= 0;
+			l_pau32	= 1;
 			}
 
-		s_batchd$que_add(l_name, l_lim, l_pau);
+		if ( l_name[0] )
+			{
+			/* A limit past the ceiling is left to S_BATCHD$QUE_ADD to replace, as a negative one was */
+			l_lim	= (l_lim32 > BATCH$K_MAXJOB) ? 0 : (int) l_lim32;
+			l_pau	= (int) l_pau32;
+
+			if ( $IS_SUCCESS(s_batchd$que_by_name(l_name, &l_que)) )
+				/* Named on the command line as well: only the paused state is restored */
+				l_que->qe_paused = l_pau;
+			else	s_batchd$que_add(l_name, l_lim, l_pau);
+			}
+
+		if ( l_rc != 1 )
+			break;
 		}
 
 	close(l_fd);
@@ -1117,6 +1171,14 @@ char		l_fin [BATCH$K_PATHSZ];
 int		l_fd;
 unsigned int	l_i;
 
+	/*
+	**  What an administrator set, before the entries that depend upon it are read - and before the
+	**  journal is so much as opened: the states of the queues are a file of their own and do not
+	**  depend on it. Read after the header, they were lost with no journal or one that would not
+	**  read, and the next save wrote the loss over them.
+	*/
+	s_batchd$que_load();
+
 	if ( $IS_FAILURE(util$mkfspec(l_fin, sizeof(l_fin), "!AZ/!AZ",
 				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_JRNNAME }, 2)) )
 		return	BATCH$_BUFOVF;
@@ -1149,9 +1211,6 @@ unsigned int	l_i;
 		}
 
 	g_entry = l_hdr.jh_entry;
-
-	/* What an administrator set, before the entries that depend upon it are read */
-	s_batchd$que_load();
 
 	for ( l_i = 0; l_i < l_hdr.jh_count; l_i++ )
 		{

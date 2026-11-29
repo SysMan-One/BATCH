@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.C
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO01
+**  REV:		02.03.01
 **
 **  FACILITY:		BATCH
 **
@@ -82,6 +82,8 @@
 **				-Wmissing-field-initializers remark each. No change in what a message says.
 **
 **	29-NOV-2026	RRL	X.02-03	Text of BATCH$_IVVALUE (BATCHMSG.H X.02-03).
+**
+**	29-NOV-2026	RRL	X.02-03ECO01 Texts of BATCH$_NOENTRANGE and BATCH$_QUELINELONG (BATCHMSG.H X.02-03ECO01).
 **--
 */
 
@@ -94,8 +96,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03"
-#define	__REV__		"02.03.00"
+#define	__IDENT__	"X.02-03ECO01"
+#define	__REV__		"02.03.01"
 
 /*
 **  A single row of the message table. The text is held in an ASCIC container, so its length is
@@ -174,6 +176,8 @@ static	EMSG_RECORD	s_msgtab [] =
 	$MSGREC(BATCH$_IVQVAL,		"IVQVAL, invalid value /RETAIN=!AZ"						),
 	$MSGREC(BATCH$_IVPRIO,		"IVPRIO, the value of /PRIORITY is outside 1..!SL"				),
 	$MSGREC(BATCH$_IVVALUE,		"IVVALUE, !AZ\"!AZ\" is not valid at column !UL"					),
+	$MSGREC(BATCH$_NOENTRANGE,	"NOENTRANGE, no queue entry lies within !UL-!UL"					),
+	$MSGREC(BATCH$_QUELINELONG,	"QUELINELONG, !AZ line !UL is longer than !UL characters, a queue it names is restored paused"	),
 	$MSGREC(BATCH$_MAXPARM,		"MAXPARM, more than !SL parameters, the excess were discarded"			),
 	$MSGREC(BATCH$_NOPARAM,		"NOPARAM, no script specification was given"					),
 	$MSGREC(BATCH$_EXTRAPARM,	"EXTRAPARM, extraneous command parameter: !AZ"					),

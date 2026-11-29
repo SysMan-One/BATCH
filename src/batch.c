@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCH.C
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO01
+**  REV:		02.03.01
 **
 **  FACILITY:		BATCH
 **
@@ -243,6 +243,14 @@
 **				  its end itself, which "<=" did not do for an end of 4294967295;
 **				- S_BATCH$ONE_ENTRY: the one entry of SHOW and SYNC is a whole number, where
 **				  STRTOUL took the head of "17,18" and made "(17)" none.
+**
+**	29-NOV-2026	RRL	X.02-03ECO01 S_BATCH$DO_ENTRYLIST: a range is applied to the entries the queue holds,
+**				not to every number in it. "DELETE 1-4294967295" sent a request, a connection
+**				each, for some four thousand million numbers and reported NOSUCHENT for nearly
+**				all of them. The entries are now taken once per command (S_BATCH$ENTRY_SNAPSHOT,
+**				an IPC$K_SHOW of every entry of everybody) and those of the range acted upon, at
+**				most BATCH$K_MAXJOB requests whatever the width; a range that holds none is
+**				BATCH$_NOENTRANGE. A single number is sent as before (TheWorks 48-109).
 **--
 */
 
@@ -282,8 +290,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCH"
-#define	__IDENT__	"X.02-03"
-#define	__REV__		"02.03.00"
+#define	__IDENT__	"X.02-03ECO01"
+#define	__REV__		"02.03.01"
 
 #define	BATCH$K_MINABBR	2				/* Shortest admissible abbreviation of a qualifier 			*/
 
@@ -1820,6 +1828,127 @@ static	int	s_batch$one_entry (
 /*
 **++
 **  FUNCTIONAL DESCRIPTION:
+**	Orders two entry numbers for QSORT.
+**
+**  INPUT PARAMETERS:
+**	a_l, a_r - the two numbers, as uint32_t, not NULL.
+**
+**  RETURNS:
+**	Less than, equal to or greater than zero, as *a_l is below, equal to or above *a_r.
+**--
+*/
+static	int	s_batch$cmp_entry (
+			const void *	a_l,
+			const void *	a_r
+			)
+{
+uint32_t	l_l = *(const uint32_t *) a_l, l_r = *(const uint32_t *) a_r;
+
+	return	(l_l > l_r) - (l_l < l_r);
+}
+
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Takes the numbers of the entries the queue holds, for a range of a list to be applied to.
+**
+**	A range names numbers, and most numbers name nothing: entry numbers are issued one after
+**	another and never reused, while the queue holds at most BATCH$K_MAXJOB entries at a time. Sent
+**	one request per number, "1-4294967295" was some four thousand million connections. The queue is
+**	therefore asked once what it holds - every entry of every state and of every user, so that an
+**	entry of somebody else is still refused by the controller as it was, not passed over - and the
+**	range is applied to what is there. An entry submitted after this is not in a range typed
+**	before it.
+**
+**  INPUT PARAMETERS:
+**	a_max	- room in a_ents, in entries.
+**
+**  OUTPUT PARAMETERS:
+**	a_ents	- receives the entry numbers in ascending order, not NULL.
+**	a_cnt	- receives how many there are, not NULL; zero on a failure.
+**
+**  RETURNS:
+**	BATCH$_NORMAL, BATCH$_NOCONNECT, or BATCH$_NOREPLY, BATCH$_RECVERR or BATCH$_SUBREJECT, which
+**	have been issued.
+**--
+*/
+static	int	s_batch$entry_snapshot (
+			uint32_t *	a_ents,
+			uint32_t	a_max,
+			uint32_t *	a_cnt
+			)
+{
+BATCH$IPCHDR	l_hdr, l_rsp;
+BATCH$SHOWREQ	l_req;
+BATCH$JOB	l_job;
+char		l_name [64];
+int		l_fd;
+
+	*a_cnt = 0;
+
+	memset(&l_req, 0, sizeof(l_req));
+	l_req.sr_flags	= SHOW$M_ALL | SHOW$M_EVERYONE;
+
+	memset(&l_hdr, 0, sizeof(l_hdr));
+	l_hdr.mh_magic	= IPC$K_MAGIC;
+	l_hdr.mh_func	= IPC$K_SHOW;
+	l_hdr.mh_len	= (unsigned int) sizeof(l_req);
+
+	if ( $IS_FAILURE(s_batch$connect(&l_fd)) )
+		return	BATCH$_NOCONNECT;
+
+	if ( $IS_FAILURE(util$write_exact(l_fd, &l_hdr, sizeof(l_hdr)))
+		|| ($IS_FAILURE(util$write_exact(l_fd, &l_req, sizeof(l_req))))
+		|| ($IS_FAILURE(util$read_exact(l_fd, &l_rsp, sizeof(l_rsp)))) )
+		{
+		close(l_fd);
+
+		return	$PUTMSG_FAO(BATCH$_NOREPLY, "SHOW");
+		}
+
+	if ( $IS_FAILURE((int) l_rsp.mh_sts) )
+		{
+		close(l_fd);
+
+		s_batch$condname(l_rsp.mh_sts, l_name, sizeof(l_name));
+
+		return	$PUTMSG_FAO(BATCH$_SUBREJECT, l_name, l_rsp.mh_sts);
+		}
+
+	/* The controller never holds more than BATCH$K_MAXJOB; a reply that says otherwise is not believed */
+	if ( (l_rsp.mh_count > a_max) || ((size_t) l_rsp.mh_len != (size_t) l_rsp.mh_count * sizeof(BATCH$JOB)) )
+		{
+		close(l_fd);
+
+		return	$PUTMSG_FAO(BATCH$_RECVERR, "the list of entries");
+		}
+
+	for ( uint32_t l_i = 0; l_i < l_rsp.mh_count; l_i++ )
+		{
+		if ( $IS_FAILURE(util$read_exact(l_fd, &l_job, sizeof(l_job))) )
+			{
+			close(l_fd);
+
+			return	$PUTMSG_FAO(BATCH$_RECVERR, "the list of entries");
+			}
+
+		a_ents[l_i] = l_job.jb_entry;
+		}
+
+	close(l_fd);
+
+	qsort(a_ents, l_rsp.mh_count, sizeof(a_ents[0]), s_batch$cmp_entry);
+
+	*a_cnt = l_rsp.mh_count;
+
+	return	BATCH$_NORMAL;
+}
+
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
 **	Applies an operation to every entry a list names.
 **
 **	A list is written as DCL writes one: numbers and ranges separated by commas, the parentheses
@@ -1830,6 +1959,11 @@ static	int	s_batch$one_entry (
 **	Every element is applied, whatever became of those before it: a list is a list of requests,
 **	not a sequence that stops at the first refusal. The status returned is the failure of the
 **	last element that failed, so a script sees that something went wrong.
+**
+**	A single number is sent as it is, and an entry that is not there is refused by the controller
+**	as BATCH$_NOSUCHENT. A range is applied to the entries the queue holds within it, taken once
+**	per command by S_BATCH$ENTRY_SNAPSHOT: a number of a range that names no entry is passed over,
+**	and a range that names none at all is BATCH$_NOENTRANGE.
 **
 **  INPUT PARAMETERS:
 **	a_func	- IPC$K_DELETE, IPC$K_RELEASE or IPC$K_SETENTRY.
@@ -1852,8 +1986,8 @@ static	int	s_batch$do_entrylist (
 			)
 {
 char		l_work [BATCH$K_PATHSZ], *l_p, *l_next;
-uint32_t	l_from, l_to, l_i;
-int		l_sts = BATCH$_NORMAL, l_one;
+uint32_t	l_from, l_to, l_ents [BATCH$K_MAXJOB], l_cnt = 0, l_hit;
+int		l_sts = BATCH$_NORMAL, l_one, l_snap = 0, l_snapsts = BATCH$_NORMAL;
 
 	util$mkfspec(l_work, sizeof(l_work), "!AZ", (const fao_prm_t []) { (fao_prm_t) a_list }, 1);
 
@@ -1883,15 +2017,47 @@ int		l_sts = BATCH$_NORMAL, l_one;
 			continue;
 			}
 
-		/* The loop stops at the end itself: "l_i <= l_to" would never fail for an end of 4294967295 */
-		for ( l_i = l_from; ; l_i++ )
+		if ( l_from == l_to )
 			{
-			if ( $IS_FAILURE(l_one = s_batch$do_entryop(a_func, l_i, a_pld, a_pldsz)) )
+			if ( $IS_FAILURE(l_one = s_batch$do_entryop(a_func, l_from, a_pld, a_pldsz)) )
 				l_sts = l_one;
 
-			if ( l_i == l_to )
-				break;
+			continue;
 			}
+
+		/*
+		**  A range: the entries the queue holds, taken once, at the first range of the command. Where
+		**  they cannot be taken the failure has been issued, and every range of the command fails
+		**  with it rather than being reported as holding nothing.
+		*/
+		if ( !l_snap )
+			{
+			l_snap	= 1;
+			l_snapsts = s_batch$entry_snapshot(l_ents, BATCH$K_MAXJOB, &l_cnt);
+			}
+
+		if ( $IS_FAILURE(l_snapsts) )
+			{
+			l_sts = l_snapsts;
+
+			continue;
+			}
+
+		l_hit = 0;
+
+		for ( uint32_t l_i = 0; l_i < l_cnt; l_i++ )
+			{
+			if ( (l_ents[l_i] < l_from) || (l_ents[l_i] > l_to) )
+				continue;
+
+			l_hit++;
+
+			if ( $IS_FAILURE(l_one = s_batch$do_entryop(a_func, l_ents[l_i], a_pld, a_pldsz)) )
+				l_sts = l_one;
+			}
+
+		if ( !l_hit )
+			l_sts = $PUTMSG_FAO(BATCH$_NOENTRANGE, l_from, l_to);
 		}
 
 	return	l_sts;
