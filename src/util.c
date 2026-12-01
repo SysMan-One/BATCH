@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		UTIL.C
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO03
+**  REV:		02.03.03
 **
 **  FACILITY:		BATCH
 **
@@ -92,6 +92,11 @@
 **				  of the queue states, for both images and the tests. UTIL$SCAN_QUELINE says
 **				  how much of a line holds rather than taking or refusing it whole, so that a
 **				  stricter reading never loses the pause of a queue (UTIL$K_QL_*).
+**
+**	 1-DEC-2026	RRL	X.02-03ECO03	S_ETC_NUM, the uid and the gid of /etc/passwd and /etc/group, is read by the
+**				$SCAN_FAO ("!UL{0,4294967294}"), no longer by STRTOUL: a sign and a blank before the
+**				number, which STRTOUL took ("+5", " 5", "-1"), are refused now, and so is a value past
+**				uid_t/gid_t: on a 64-bit target 4294967296 was cut to 0 (root) by the cast of the caller.
 **--
 */
 
@@ -118,8 +123,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"UTIL"
-#define	__IDENT__	"X.02-03"
-#define	__REV__		"02.03.00"
+#define	__IDENT__	"X.02-03ECO03"
+#define	__REV__		"02.03.03"
 
 #define	UTIL$K_SECDAY	86400	/* Seconds in a day */
 #define	UTIL$K_OUTSZ	1024	/* Working buffer of UTIL$PUT */
@@ -1372,7 +1377,10 @@ int	l_cnt = 0;
 /*
 **++
 **  FUNCTIONAL DESCRIPTION:
-**	Converts a field of /etc/passwd or /etc/group to a number: decimal digits only, not empty.
+**	Converts a field of /etc/passwd or /etc/group to a number: decimal digits only, not empty, read by the
+**	$SCAN_FAO of StarLet 1.9.1 (a sign or a blank in the field is refused).  The value is 0 to 4294967294:
+**	uid_t and gid_t are 32 bits, and 4294967295 is (uid_t) -1, "no change" to setuid().  A larger value
+**	was cut by the cast of the caller - 4294967296 became 0, root - on a 64-bit target.
 **
 **  INPUT PARAMETERS:
 **	a_str	- the field.
@@ -1389,15 +1397,16 @@ static	int	s_etc_num (
 		unsigned long *	a_val
 		)
 {
-char *	l_end;
+size_t		l_pos = 0;
+uint32_t	l_val;
 
-	if ( !*a_str )
+	/* The whole field is the number: STRTOUL took a sign and blanks before it, and any value of unsigned long */
+	if ( !(1 & $SCAN_FAO("!UL{0,4294967294}", a_str, strlen(a_str), &l_pos, $U32(&l_val))) )
 		return	0;
 
-	errno	= 0;
-	*a_val	= strtoul(a_str, &l_end, 10);
+	*a_val	= l_val;
 
-	return	(!*l_end) && (!errno);
+	return	1;
 }
 
 /*

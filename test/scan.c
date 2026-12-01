@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		test/scan.c
-**  IDENT:		X.02-03
-**  REV:		02.03.00
+**  IDENT:		X.02-03ECO03
+**  REV:		02.03.03
 **
 **  FACILITY:		BATCH
 **
@@ -31,6 +31,8 @@
 **  MODIFICATION HISTORY:
 **
 **	29-NOV-2026	RRL	X.02-03	Initial revision.
+**
+**	 1-DEC-2026	RRL	X.02-03ECO03	t_etcnum: a smoke test of UTIL$GETPW over the host's /etc/passwd (S_ETC_NUM is static, its refusals are not reached).
 **--
 */
 
@@ -791,6 +793,27 @@ int		l_ns, l_what;
 	(void) l_nname;
 }
 
+/*
+**  The uid and gid fields of /etc/passwd (UTIL.C S_ETC_NUM, a static routine, is reached through UTIL$GETPW):
+**  root is found by number 0 with the uid and gid 0 and by its name, a number that nobody has is not found.
+*/
+static	void	t_etcnum (void)
+{
+UTIL$PWENT	l_pw;
+
+	s_cases++;
+	if ( (BATCH$_NORMAL != util$getpw(NULL, 0, &l_pw)) || l_pw.pw_uid || l_pw.pw_gid )
+		$FAIL("etcnum: the user 0 is not root with uid 0 gid 0");
+
+	s_cases++;
+	if ( (BATCH$_NORMAL != util$getpw("root", -1, &l_pw)) || l_pw.pw_uid )
+		$FAIL("etcnum: root is not found by name");
+
+	s_cases++;
+	if ( BATCH$_NOSUCHUSER != util$getpw(NULL, 2147483646, &l_pw) )
+		$FAIL("etcnum: the user 2147483646 is found");
+}
+
 int	main (void)
 {
 	if ( $IS_FAILURE(msg$init()) )
@@ -802,7 +825,7 @@ int	main (void)
 	static const struct { const char *name; void (*fn)(void); } l_t [] = {
 		{ "delta time (UTIL$SCAN_DELTA)", t_delta }, { "processor list (UTIL$PARSE_CPULIST)", t_cpulist },
 		{ "qualifier numbers (SCAN_NUM0, SCAN_UINT)", t_qualnum }, { "entries (UTIL$SCAN_ENTRY, one entry)", t_entry },
-		{ "queues.dat line (UTIL$SCAN_QUELINE)", t_queline } };
+		{ "queues.dat line (UTIL$SCAN_QUELINE)", t_queline }, { "/etc/passwd smoke test (UTIL$GETPW)", t_etcnum } };
 
 	for ( unsigned i = 0; i < sizeof(l_t) / sizeof(l_t[0]); i++ )
 		{
