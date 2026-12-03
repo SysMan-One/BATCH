@@ -1,7 +1,7 @@
 #++
 #  MODULE:		CMakeLists.txt (top level)
-#  IDENT:		X.02-03ECO04
-#  REV:			02.03.04
+#  IDENT:		X.02-03ECO05
+#  REV:			02.03.05
 #
 #  FACILITY:		BATCH - batch execution subsystem for shell scripts, a functional equivalent of
 #			the OpenVMS batch job queue (SUBMIT / SHOW QUEUE).
@@ -204,6 +204,9 @@
 #	 3-DEC-2026	RRL	X.02-03ECO04	BATCH_K_IDENT raised to X.02-03ECO04, version 2.3.4: a job that
 #					cannot be started says which step failed and why before it exits with 126
 #					(BATCHD.C, BATCHMSG.H, BATCHMSG.C, SMOKE.SH X.02-03ECO04).
+#	 3-DEC-2026	RRL	X.02-03ECO05	BATCH_K_IDENT raised to X.02-03ECO05, version 2.3.5: a job no longer
+#					inherits the log, the self-pipe, the socket and the connections of the
+#					controller - they are close-on-exec (BATCHD.C, SMOKE.SH X.02-03ECO05).
 #--
 #
 
@@ -214,7 +217,7 @@ cmake_minimum_required(VERSION 3.16)
 #  and is the one place of the ident: packaging/build.sh and the release workflow read this very line,
 #  and the version of the project is made of it below. It is set before PROJECT() for that reason.
 #
-set(BATCH_K_IDENT	"X.02-03ECO04"	CACHE STRING	"Product revision identification")
+set(BATCH_K_IDENT	"X.02-03ECO05"	CACHE STRING	"Product revision identification")
 
 #
 #  The version of the project, BATCH_K_VERSION, follows from the ident as the REV of a module does:

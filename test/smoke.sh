@@ -1,8 +1,8 @@
 #!/bin/bash
 #++
 #  MODULE:		SMOKE.SH
-#  IDENT:		X.02-03ECO04
-#  REV:			02.03.04
+#  IDENT:		X.02-03ECO05
+#  REV:			02.03.05
 #
 #  FACILITY:		BATCH
 #
@@ -140,6 +140,9 @@
 #					with /CPU=1000 fails sched_setaffinity() before its log is open, and
 #					the log of the controller is to hold its EXECERR with errno 22. The
 #					User's Guides are to speak of EXECERR and EXECSTS.
+#
+#	 3-DEC-2026	RRL	X.02-03ECO05 A job of a detached controller lists its descriptors: none is
+#					to be the log of the controller, a socket or a pipe.
 #--
 #
 
@@ -828,6 +831,37 @@ l_pid3=`pgrep -f "ROOT=${g_root}/lgrun" | head -1`
 	&& grep -q "CTLSTARTED" "${g_root}/lg.err" \
 	&& [ "${l_sts2}" != "0" ] && grep -q "CTLNOSTART" "${g_root}/lg2.err"
 l_check $? "the log holds a whole run, the terminal is told, and a restart is not refused"
+
+#
+#  Check 25a. A job inherits no descriptor of the controller (X.02-03ECO05): a detached controller keeps its
+#  log, the self-pipe, the listening socket and the connection of the submission open, and a job -
+#  one of another user as well - is not to write that log or accept on that socket. The job looks
+#  at its own descriptors (by ls, not a command substitution, whose pipe would be one); only the
+#  standard streams and the script its shell reads may be there.
+#
+rm -rf "${g_root}/fdrun"
+mkdir -p "${g_root}/fdrun"
+
+cat > "${g_root}/scripts/fds.sh" <<'EOF'
+ls -l /proc/$$/fd > "$1.tmp" && mv "$1.tmp" "$1"
+EOF
+
+"${g_batchd}" "/ROOT=${g_root}/fdrun" > /dev/null 2>&1
+sleep 1
+l_pid4=`pgrep -f "ROOT=${g_root}/fdrun" | head -1`
+
+BATCH_ROOT="${g_root}/fdrun" "${g_batch}" submit "${g_root}/scripts/fds.sh" /NAME=fdjob \
+	"/PARAMETERS=(${g_root}/fdrun/fds.txt)" >/dev/null 2>&1
+l_i=0
+while [ "${l_i}" -lt 100 ] ; do
+	[ -s "${g_root}/fdrun/fds.txt" ] && break
+	sleep 0.1
+	l_i=$((l_i + 1))
+done
+[ -n "${l_pid4}" ] && kill "${l_pid4}" 2>/dev/null
+
+[ -s "${g_root}/fdrun/fds.txt" ] && ! grep -qE "batchd\.log|socket:|pipe:" "${g_root}/fdrun/fds.txt"
+l_check $? "a job inherits no descriptor of the controller (log, self-pipe, socket)"
 
 #
 #  Check 26. /USER runs a job as somebody else, and only the privileged user may ask for it: the

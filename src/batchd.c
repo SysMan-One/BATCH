@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHD.C
-**  IDENT:		X.02-03ECO04
-**  REV:		02.03.04
+**  IDENT:		X.02-03ECO05
+**  REV:		02.03.05
 **
 **  FACILITY:		BATCH
 **
@@ -331,6 +331,17 @@
 **				if it is open already, into the log of the controller otherwise: the job
 **				log is opened before the identity is assumed only under the log directory
 **				of the subsystem.
+**
+**	 3-DEC-2026	RRL	X.02-03ECO05 A job inherited the descriptors the controller keeps: its log (in
+**				the detached mode), the self-pipe, the listening socket and the connection
+**				of the submission. A job of another user could write lines into the log of
+**				the privileged controller, accept connections on its socket and wake its
+**				main loop. They are opened close-on-exec now (O_CLOEXEC, pipe2, SOCK_CLOEXEC,
+**				accept4); the EXECERR of a child is written before the exec, as before.
+**				The created process also closes every descriptor above the standard streams
+**				before the exec (CLOSE_RANGE, one by one on a kernel without it), so that one the controller was itself given by whoever
+**				started it does not reach a job either, and the controller closes its first
+**				descriptor of the log once UTIL$DEFLOG has opened its own (only then).
 **--
 */
 
@@ -371,8 +382,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHD"
-#define	__IDENT__	"X.02-03ECO04"
-#define	__REV__		"02.03.04"
+#define	__IDENT__	"X.02-03ECO05"
+#define	__REV__		"02.03.05"
 
 #define	BATCHD$K_JRNNAME	"journal.dat"		/* File name of the queue journal 					*/
 #define	BATCHD$K_QUENAME	"queues.dat"		/* File the states of the queues are kept in 				*/
@@ -391,6 +402,7 @@
 #define	BATCHD$K_CONNTMO	30 /* Seconds a connection may make no progress before it is dropped */
 #define	BATCHD$K_LISTENQ	16			/* Length of the queue of pending connections 				*/
 #define	BATCHD$K_EXECFAIL	126			/* Exit status when a job cannot be started 				*/
+#define	BATCHD$K_MAXFD		65536			/* Descriptors closed one by one before an exec, at most	*/
 #define	BATCHD$K_MAXGRP		128			/* Room for the supplementary groups of a job user				*/
 
 
@@ -1906,6 +1918,7 @@ pid_t		l_pid;
 struct stat	l_st;
 long long	l_fsid = 0;
 int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
+long		l_maxfd;
 
 	/*
 	**  The processor this job is to have, taken from the pool in turn. It is chosen here, in the
@@ -2169,6 +2182,30 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 			}
 
 		l_argv[l_argc] = NULL;
+
+		/*
+		**  Only the standard streams go over to the job. What the controller opens itself is
+		**  close-on-exec; this closes as well whatever the controller was given by whoever
+		**  started it, which no job of any user is to have. The log of the controller goes with
+		**  it, so a failure of the exec is said in the job log, on the standard error.
+		*/
+		/*
+		**  CLOSE_RANGE takes them all, whatever their number; a kernel older than 5.9 has it not,
+		**  and then they are closed one by one up to the limit of descriptors, at most
+		**  BATCHD$K_MAXFD of them.
+		*/
+#if	defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+		if ( close_range(STDERR_FILENO + 1, ~0U, 0) )
+#endif
+			{
+			l_maxfd = sysconf(_SC_OPEN_MAX);
+
+			if ( (l_maxfd < 0) || (l_maxfd > BATCHD$K_MAXFD) )
+				l_maxfd = BATCHD$K_MAXFD;
+
+			for ( l_fd = STDERR_FILENO + 1; l_fd < (int) l_maxfd; l_fd++ )
+				close(l_fd);
+			}
 
 		execv(BATCH$K_SHELL, l_argv);
 		s_batchd$execfail(l_job, STDERR_FILENO, "execv() of the shell", errno, 0);
@@ -3134,7 +3171,7 @@ socklen_t	l_credsz;
 unsigned	l_count;
 int		l_fd, l_rc;
 
-	if ( 0 > (l_fd = accept(a_lfd, NULL, NULL)) )
+	if ( 0 > (l_fd = accept4(a_lfd, NULL, NULL, SOCK_CLOEXEC)) )
 		{
 		if ( (errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK) )
 			return	BATCH$_NORMAL;
@@ -3739,7 +3776,7 @@ int			l_fd, l_rc, l_live, l_i;
 
 	unlink(a_path);
 
-	if ( 0 > (l_fd = socket(AF_UNIX, SOCK_STREAM, 0)) )
+	if ( 0 > (l_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) )
 		return	$PUTMSG_FAO(BATCH$_SOCKERR, l_fd, errno, strerror(errno));
 
 	if ( 0 > (l_rc = bind(l_fd, (struct sockaddr *) &l_sa, sizeof(l_sa))) )
@@ -4155,9 +4192,17 @@ size_t		l_pos;
 				(const fao_prm_t []) { (fao_prm_t) g_root, (fao_prm_t) BATCHD$K_LOGNAME }, 2)) )
 		return	EXIT_FAILURE;
 
+	/*
+	**  Every descriptor the controller keeps is opened close-on-exec: a job inherits them across
+	**  the fork, and a job running as another user is not to write this log, accept connections
+	**  on the socket of the controller or wake its main loop. The created process still writes
+	**  its EXECERR here before the exec, which is what it needs the log for. Descriptors 1 and 2,
+	**  which UTIL$DEFLOG points at the log once detached, are replaced by the job log in the
+	**  created process, and it closes everything above them before the exec.
+	*/
 	if ( !l_fg )
 		{
-		if ( 0 > (l_logfd = open(l_log, O_WRONLY | O_CREAT | O_APPEND, 0640)) )
+		if ( 0 > (l_logfd = open(l_log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640)) )
 			return	$PUTMSG_FAO(BATCH$_OPENOUT, l_log, -1, errno, strerror(errno));
 
 		__util$setlogfd(l_logfd);
@@ -4170,7 +4215,7 @@ size_t		l_pos;
 	**  alongside the connections. Both ends are made non-blocking, so that a full pipe cannot hang
 	**  the handler and an empty one cannot hang the main loop.
 	*/
-	if ( 0 > (l_rc = pipe(g_chldpipe)) )
+	if ( 0 > (l_rc = pipe2(g_chldpipe, O_CLOEXEC)) )
 		{
 		$PUTMSG_FAO(BATCH$_PIPEERR, l_rc, errno, strerror(errno));
 
@@ -4239,7 +4284,15 @@ size_t		l_pos;
 			}
 
 		/* The streams are gone with the terminal; the log takes them over from here on */
-		__util$deflog(l_log, NULL);
+		/*
+		**  UTIL$DEFLOG opens the log again and keeps it; the descriptor opened above is then not
+		**  needed. Where it fails, the logging goes on through that descriptor, which stays.
+		*/
+		if ( $IS_SUCCESS(__util$deflog(l_log, NULL)) && (l_logfd > STDERR_FILENO) )
+			{
+			close(l_logfd);
+			l_logfd = -1;
+			}
 		}
 
 	/*

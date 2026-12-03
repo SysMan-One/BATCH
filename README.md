@@ -173,7 +173,7 @@ The kits - `.deb`, `.rpm` and `.tar.gz` for x86_64, armhf, arm64, mips, mipsel a
 Static glibc has one catch: the user names (`/USER`, the owner shown by `SHOW /FULL`, the groups of a job) are looked up by the NSS libraries of the host, so a glibc host is needed (every Debian, Ubuntu, RHEL, Fedora; not Alpine). The workflow checks it on Debian 12/13 and Ubuntu 24.04 before it publishes anything. Known defect of the static image: `/USER=<a name the files do not have>` makes glibc load `libnss_systemd` into a static process and `batchd` dies with SIGSEGV (seen on Debian 12); the check in `packaging/test/deb.sh` fails until the names are looked up without NSS or the images are linked dynamically.
 
 ```sh
-git tag X.02-03ECO04 && git push origin X.02-03ECO04    # the tag is BATCH_K_IDENT itself, no "v"
+git tag X.02-03ECO05 && git push origin X.02-03ECO05    # the tag is BATCH_K_IDENT itself, no "v"
 ```
 
 * a push to `master` (or *Run workflow*) builds the kits and keeps them as workflow artifacts;
