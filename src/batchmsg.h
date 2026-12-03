@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.H
-**  IDENT:		X.02-03ECO02
-**  REV:		02.03.02
+**  IDENT:		X.02-03ECO04
+**  REV:		02.03.04
 **
 **  FACILITY:		BATCH
 **
@@ -76,6 +76,10 @@
 **
 **	29-NOV-2026	RRL	X.02-03ECO02 Conditions BATCH$_QUENOSAVE, the file of the queue states is not written
 **				over while it cannot be read whole, and BATCH$_QUEREREAD, it reads whole again.
+**
+**	 3-DEC-2026	RRL	X.02-03ECO04 Conditions BATCH$_EXECERR and BATCH$_EXECSTS: the created process of
+**				a job that cannot be started says which step failed, with errno or with the
+**				condition value, before it exits with 126 (TheWorks 49-59).
 **--
 */
 
@@ -87,8 +91,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03ECO02"
-#define	__REV__		"02.03.02"
+#define	__IDENT__	"X.02-03ECO04"
+#define	__REV__		"02.03.04"
 
 /*
 **  The layout of a condition value, the severity codes STS$K_* and the macros $FAC, $MSG, $SEV,
@@ -249,6 +253,8 @@
 **  Process creation and job controller operation, 110 .. 129
 */
 #define	BATCH$_FORKERR		$BATCH_COND(110, STS$K_ERROR)	/* Process cannot be created 					*/
+#define	BATCH$_EXECERR		$BATCH_COND(127, STS$K_ERROR)	/* A step of the start of a job failed, errno			*/
+#define	BATCH$_EXECSTS		$BATCH_COND(128, STS$K_ERROR)	/* A step of the start of a job failed, condition value		*/
 #define	BATCH$_DAEMONERR	$BATCH_COND(111, STS$K_FATAL)	/* Cannot detach from the terminal 				*/
 #define	BATCH$_PIPEERR		$BATCH_COND(112, STS$K_FATAL)	/* Pipe cannot be created 					*/
 #define	BATCH$_POLLERR		$BATCH_COND(113, STS$K_ERROR)	/* Error waiting for an event 					*/

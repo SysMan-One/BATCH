@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHMSG.C
-**  IDENT:		X.02-03ECO02
-**  REV:		02.03.02
+**  IDENT:		X.02-03ECO04
+**  REV:		02.03.04
 **
 **  FACILITY:		BATCH
 **
@@ -86,6 +86,8 @@
 **	29-NOV-2026	RRL	X.02-03ECO01 Texts of BATCH$_NOENTRANGE and BATCH$_QUELINELONG (BATCHMSG.H X.02-03ECO01).
 **
 **	29-NOV-2026	RRL	X.02-03ECO02 Texts of BATCH$_QUENOSAVE and BATCH$_QUEREREAD (BATCHMSG.H X.02-03ECO02).
+**
+**	 3-DEC-2026	RRL	X.02-03ECO04 Texts of BATCH$_EXECERR and BATCH$_EXECSTS (BATCHMSG.H X.02-03ECO04).
 **--
 */
 
@@ -98,8 +100,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHMSG"
-#define	__IDENT__	"X.02-03ECO02"
-#define	__REV__		"02.03.02"
+#define	__IDENT__	"X.02-03ECO04"
+#define	__REV__		"02.03.04"
 
 /*
 **  A single row of the message table. The text is held in an ASCIC container, so its length is
@@ -212,6 +214,8 @@ static	EMSG_RECORD	s_msgtab [] =
 	$MSGREC(BATCH$_NOENTRY,		"NOENTRY, no queue entry number was given"					),
 	$MSGREC(BATCH$_SUBREJECT,	"SUBREJECT, the controller rejected the request: !AZ (!8XL)"			),
 	$MSGREC(BATCH$_FORKERR,		"FORKERR, job !UL, fork()->!SL, errno: !SL (!AZ)"					),
+	$MSGREC(BATCH$_EXECERR,		"EXECERR, job !UL cannot be started: !AZ failed, errno: !SL (!AZ)"		),
+	$MSGREC(BATCH$_EXECSTS,		"EXECSTS, job !UL cannot be started: !AZ failed, status !8XL"			),
 	$MSGREC(BATCH$_DAEMONERR,	"DAEMONERR, daemon()->!SL, errno: !SL (!AZ)"					),
 	$MSGREC(BATCH$_PIPEERR,		"PIPEERR, pipe()->!SL, errno: !SL (!AZ)"						),
 	$MSGREC(BATCH$_POLLERR,		"POLLERR, poll()->!SL, errno: !SL (!AZ)"						),

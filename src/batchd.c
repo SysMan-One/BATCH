@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCHD.C
-**  IDENT:		X.02-03ECO02
-**  REV:		02.03.02
+**  IDENT:		X.02-03ECO04
+**  REV:		02.03.04
 **
 **  FACILITY:		BATCH
 **
@@ -322,6 +322,15 @@
 **				orphaned entries, the pause of one the command line named - unless paused or
 **				resumed meanwhile. A line a failed read ended no longer adds a queue: its
 **				name may be cut ("late" read as "lat"); it only keeps a known queue paused.
+**
+**	 3-DEC-2026	RRL	X.02-03ECO04 The created process of a job that cannot be started exited with
+**				BATCHD$K_EXECFAIL (126) at any of fourteen steps and said nothing, so an
+**				empty log and exit=126 were all there was to go by (TheWorks 49-59). It now
+**				exits through S_BATCHD$EXECFAIL, which first issues BATCH$_EXECERR (the step,
+**				errno) or BATCH$_EXECSTS (the step, the condition value) - into the job log
+**				if it is open already, into the log of the controller otherwise: the job
+**				log is opened before the identity is assumed only under the log directory
+**				of the subsystem.
 **--
 */
 
@@ -362,8 +371,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCHD"
-#define	__IDENT__	"X.02-03ECO02"
-#define	__REV__		"02.03.02"
+#define	__IDENT__	"X.02-03ECO04"
+#define	__REV__		"02.03.04"
 
 #define	BATCHD$K_JRNNAME	"journal.dat"		/* File name of the queue journal 					*/
 #define	BATCHD$K_QUENAME	"queues.dat"		/* File the states of the queues are kept in 				*/
@@ -1750,7 +1759,7 @@ int		l_rc;
 **	Says whether the file a job is about to run is the script that was submitted. The controller
 **	asks it before the fork and the child again, under the identity of the job, on the descriptor
 **	it opened - one rule in both places, so that what the one lets through the other does not stop
-**	with nothing to say but exit=126.
+**	with only the EXECSTS of the child to say why.
 **
 **	The inode, the size and the time of change to the nanosecond must be what they were. The
 **	device number is let go only when the file system is the same one: device numbers are handed
@@ -1788,6 +1797,54 @@ static	int	s_batchd$pin_same (
 		return	BATCH$_SCRIPTDEV;
 
 	return	BATCH$_SCRIPTCHG;
+}
+
+/*
+**++
+**  FUNCTIONAL DESCRIPTION:
+**	Ends the created process of a job that cannot be started, with BATCHD$K_EXECFAIL, having said
+**	first which step failed: an exit status of 126 alone does not tell a script that cannot be
+**	opened from an identity that cannot be assumed. The line goes to the job log if that is open
+**	already - the descriptor is handed to the logging - and otherwise to the log of the controller,
+**	whose descriptor the process inherits (the job log is opened before the identity is assumed
+**	only under the log directory of the subsystem); the controller is a single thread, so no lock of the
+**	logging can be held across the fork.
+**
+**  INPUT PARAMETERS:
+**	a_job	- the job descriptor.
+**	a_log	- the descriptor of the job log, or -1 while it is not open.
+**	a_step	- what failed, as the message says it.
+**	a_errno	- the errno of the failed call; 0 when a_sts says it instead.
+**	a_sts	- the condition value of a routine that failed, when a_errno is 0.
+**
+**  RETURNS:
+**	Does not return.
+**--
+*/
+static	void	s_batchd$execfail (
+			const BATCH$JOB *	a_job,
+			int			a_log,
+			const char *		a_step,
+			int			a_errno,
+			int			a_sts
+			) __attribute__((noreturn));
+
+static	void	s_batchd$execfail (
+			const BATCH$JOB *	a_job,
+			int			a_log,
+			const char *		a_step,
+			int			a_errno,
+			int			a_sts
+			)
+{
+	if ( a_log >= 0 )
+		__util$setlogfd(a_log);
+
+	if ( a_errno )
+		$PUTMSG_FAO(BATCH$_EXECERR, a_job->jb_entry, a_step, a_errno, strerror(a_errno));
+	else	$PUTMSG_FAO(BATCH$_EXECSTS, a_job->jb_entry, a_step, a_sts);
+
+	_exit(BATCHD$K_EXECFAIL);
 }
 
 /*
@@ -1863,9 +1920,9 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 	**  another file altogether - which is the whole of what a path guarantees. The device alone may
 	**  differ when the file system is the same one (s_batchd$pin_same).
 	**
-	**  The refusal is issued here, in the controller, rather than left to the child: a child can
-	**  only exit, and an exit says exit=126 and no more. The entry is retained with the reason
-	**  named, which is what whoever submitted the job needs to read.
+	**  The refusal is issued here, in the controller, rather than left to the child: the child
+	**  says only EXECSTS and exits with 126, where the controller retains the entry with the
+	**  reason named, which is what whoever submitted the job needs to read.
 	*/
 	if ( 0 > stat(l_job->jb_script, &l_st) )
 		l_sts	= BATCH$_SCRIPTCHG;
@@ -1909,9 +1966,11 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 	if ( !l_pid )
 		{
 		/*
-		**  The created process. Any failure here exits with BATCHD$K_EXECFAIL: the reaper will
-		**  collect that status and the job entry will be kept with an indication of error.
-		**  Issuing a message from here is inadmissible - it would land in the job log.
+		**  The created process. Any failure here exits with BATCHD$K_EXECFAIL through
+		**  S_BATCHD$EXECFAIL, which says first which step failed: in the job log once it is open,
+		**  in the log of the controller before. The reaper collects the status and the job entry
+		**  is kept with an indication of error. Nothing else is issued from here: a message of
+		**  the controller would land in the job log.
 		*/
 		setsid();
 
@@ -1928,11 +1987,11 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		*/
 		if ( l_job->jb_cpus[0] )
 			{
-			if ( $IS_FAILURE(util$parse_cpulist(l_job->jb_cpus, &l_cpus, &l_ncpu)) )
-				_exit(BATCHD$K_EXECFAIL);
+			if ( $IS_FAILURE(l_sts = util$parse_cpulist(l_job->jb_cpus, &l_cpus, &l_ncpu)) )
+				s_batchd$execfail(l_job, l_log, "the processor list", 0, l_sts);
 
 			if ( 0 > sched_setaffinity(0, sizeof(l_cpus), &l_cpus) )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "sched_setaffinity()", errno, 0);
 			}
 		else if ( l_core >= 0 )
 			{
@@ -1940,7 +1999,7 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 			CPU_SET((unsigned) l_core, &l_cpus);
 
 			if ( 0 > sched_setaffinity(0, sizeof(l_cpus), &l_cpus) )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "sched_setaffinity()", errno, 0);
 			}
 
 		/*
@@ -1969,7 +2028,7 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		if ( (!l_job->jb_logclient) && (!l_job->jb_logcwd) && (s_batchd$under_logdir(l_job->jb_logfile)) )
 			{
 			if ( 0 > (l_log = open(l_job->jb_logfile, O_WRONLY | O_CREAT | O_TRUNC, 0640)) )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, -1, "open() of the log", errno, 0);
 
 			/* Best effort: the job writes through the descriptor whoever owns the file */
 			if ( !geteuid() )
@@ -1998,16 +2057,16 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 				&& $IS_SUCCESS(util$getgroups(l_pwe.pw_name, (gid_t) l_job->jb_gid, l_grp, BATCHD$K_MAXGRP, &l_ngrp)) )
 				{
 				if ( setgroups((size_t) l_ngrp, l_grp) == -1 )
-					_exit(BATCHD$K_EXECFAIL);
+					s_batchd$execfail(l_job, l_log, "setgroups()", errno, 0);
 				}
 			else if ( setgroups(0, NULL) == -1 )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "setgroups()", errno, 0);
 
 			if ( setgid((gid_t) l_job->jb_gid) == -1 )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "setgid()", errno, 0);
 
 			if ( setuid((uid_t) l_job->jb_uid) == -1 )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "setuid()", errno, 0);
 			}
 
 		/* The directory may have vanished since submission; fall back to the root */
@@ -2020,7 +2079,7 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		if ( l_log < 0 )
 			{
 			if ( 0 > (l_log = open(l_job->jb_logfile, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0640)) )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, -1, "open() of the log", errno, 0);
 			}
 
 		/*
@@ -2030,7 +2089,7 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		**  case have been replaced in the meantime.
 		*/
 		if ( 0 > (l_fd = open(l_job->jb_script, O_RDONLY)) )
-			_exit(BATCHD$K_EXECFAIL);
+			s_batchd$execfail(l_job, l_log, "open() of the script", errno, 0);
 
 		/*
 		**  And it must be the file that was submitted. Between the submission and now the path
@@ -2039,19 +2098,19 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		**  did. A job whose script has changed under it is not the job that was submitted.
 		*/
 		if ( 0 > fstat(l_fd, &l_st) )
-			_exit(BATCHD$K_EXECFAIL);
+			s_batchd$execfail(l_job, l_log, "fstat() of the script", errno, 0);
 
 		s_batchd$fsid(l_fd, l_job->jb_script, &l_fsid);
 
-		if ( $IS_FAILURE(s_batchd$pin_same(l_job, &l_st, l_fsid)) )
-			_exit(BATCHD$K_EXECFAIL);
+		if ( $IS_FAILURE(l_sts = s_batchd$pin_same(l_job, &l_st, l_fsid)) )
+			s_batchd$execfail(l_job, l_log, "the check that the script is the one submitted", 0, l_sts);
 
 		close(l_fd);
 
 		if ( chdir(l_job->jb_cwd) == -1 )
 			{
 			if ( chdir("/") == -1 )
-				_exit(BATCHD$K_EXECFAIL);
+				s_batchd$execfail(l_job, l_log, "chdir()", errno, 0);
 			}
 
 		/* A batch job runs without input: an empty source is substituted */
@@ -2112,7 +2171,7 @@ int		l_fd, l_log = -1, l_i, l_argc, l_ncpu, l_core = -1, l_sts;
 		l_argv[l_argc] = NULL;
 
 		execv(BATCH$K_SHELL, l_argv);
-		_exit(BATCHD$K_EXECFAIL);
+		s_batchd$execfail(l_job, STDERR_FILENO, "execv() of the shell", errno, 0);
 		}
 
 	l_job->jb_pid	= (int) l_pid;

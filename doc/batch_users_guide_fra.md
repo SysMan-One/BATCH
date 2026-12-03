@@ -698,6 +698,18 @@ donnée en français.
 > ordre, un disque USB branché ailleurs). Le fichier et son système de fichiers sont les mêmes : le
 > travail est exécuté.
 
+**BATCH-E-EXECERR**, job *n* cannot be started: *étape* failed, errno: *e* (*texte*)
+
+> Le travail n'a pas été lancé (`exit=126`) : l'étape nommée a échoué avec l'erreur indiquée -
+> script disparu ou illisible, journal impossible à créer, identité du soumetteur impossible à
+> prendre, processeur de `/CPU` absent. La ligne est dans le journal du travail s'il était déjà
+> ouvert, sinon dans celui du contrôleur.
+
+**BATCH-E-EXECSTS**, job *n* cannot be started: *étape* failed, status *s*
+
+> Comme EXECERR ; l'étape nommée est une vérification du contrôleur : la liste de processeurs de
+> `/CPU`, ou le script, qui n'est plus le fichier soumis.
+
 **BATCH-E-JOBFAIL**, job *n* (*nom*) terminated with status *s*, log *fichier*
 
 > Le travail a fini sur un code non nul. Un code au-dessus de 128 est rapporté avec le signal qu'il
@@ -872,7 +884,9 @@ Il reste Pending. Regardez, dans cet ordre :
 le reste.
 
 Un code de 126 signale que le travail n'a pu être lancé : script disparu ou remplacé, répertoire de
-travail inaccessible, journal impossible à créer. Un code de 127 signale que l'interpréteur n'a pas
+travail inaccessible, journal impossible à créer ; `%BATCH-E-EXECERR` ou `%BATCH-E-EXECSTS` nomme
+l'étape et l'erreur, dans le journal du travail s'il était déjà ouvert, sinon dans celui du
+contrôleur. Un code de 127 signale que l'interpréteur n'a pas
 trouvé une commande ; le plus souvent c'est le `PATH` : le travail a celui du contrôleur (de son
 unité systemd), pas le vôtre. Posez `PATH` dans le script (voir 3.5). Un code au-dessus de 128 signale que la commande
 qu'exécutait l'interpréteur a été tuée.

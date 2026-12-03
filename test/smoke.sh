@@ -1,8 +1,8 @@
 #!/bin/bash
 #++
 #  MODULE:		SMOKE.SH
-#  IDENT:		X.02-03ECO02
-#  REV:			02.03.02
+#  IDENT:		X.02-03ECO04
+#  REV:			02.03.04
 #
 #  FACILITY:		BATCH
 #
@@ -135,6 +135,11 @@
 #					last three take the fault module, the fourth argument, and are passed
 #					over without it. The User's Guides are to speak of QUENOSAVE and
 #					QUEREREAD.
+#
+#	 3-DEC-2026	RRL	X.02-03ECO04 A job that cannot be started says why (TheWorks 49-59): one
+#					with /CPU=1000 fails sched_setaffinity() before its log is open, and
+#					the log of the controller is to hold its EXECERR with errno 22. The
+#					User's Guides are to speak of EXECERR and EXECSTS.
 #--
 #
 
@@ -522,6 +527,18 @@ l_sts2=$?
 
 [ "${l_sts1}" = "0" ] && [ "${l_sts2}" != "0" ]
 l_check $? "a well formed processor list is accepted and a malformed one rejected"
+
+#
+#  A job that cannot be started says why before it exits with 126 (X.02-03ECO04): a processor that is
+#  not there fails sched_setaffinity() before the job log is open, so the line is in the log of the
+#  controller, which the created process inherits.
+#
+"${g_batch}" submit "${g_root}/scripts/ok.sh" /NAME=nocpujob /CPU=1000 >/dev/null 2>&1
+l_ent=$("${g_batch}" show 2>/dev/null | awk '/nocpujob/ { print $1; exit }')
+l_wait_for "exit=126" show
+
+grep -q "%BATCH-E-EXECERR, job ${l_ent:-X} cannot be started: sched_setaffinity() failed, errno: 22" "${g_root}/batchd.log"
+l_check $? "a job that cannot be started says which step failed (EXECERR)"
 
 #
 #  Check 14. A change that the scheduler does not follow with one of its own must reach the journal

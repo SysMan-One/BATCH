@@ -1865,6 +1865,24 @@ string, `!UL` or `!SL` for a number, `!8XL` for a hexadecimal value - marks wher
 
     *User action:* The system could not create a process. Examine the limit on processes and the memory available.
 
+**EXECERR**, error
+
+    job !UL cannot be started: !AZ failed, errno: !SL (!AZ)
+
+    *User action:* The job was not run (`exit=126`). The step named failed with the error shown: a
+    script that has gone or cannot be read, a log that cannot be created (beside a submission whose
+    directory has gone, too), an identity that cannot be assumed, a processor of `/CPU` that is not
+    there. The line is in the job log if it was open already, otherwise in the log of the
+    controller: a job log is opened before the identity is assumed only under the log directory
+    of the subsystem (see 7.4).
+
+**EXECSTS**, error
+
+    job !UL cannot be started: !AZ failed, status !8XL
+
+    *User action:* As for EXECERR; the step named is a check of the controller - the processor list
+    of `/CPU`, or the script, which is no longer the file that was submitted.
+
 **DAEMONERR**, severe
 
     daemon()->!SL, errno: !SL (!AZ)
@@ -2026,10 +2044,12 @@ $ cat /var/spool/batch/log/nightly_7.log
 | `signal=9` | Killed outright, commonly by the memory manager. |
 | `exit=-1` | The controller stopped while the job ran and its outcome is unknown; the message is `%BATCH-W-JOBORPHAN`. Submit with `/RESTART` to have such a job run again. |
 
-`exit=126` is the one worth taking apart, since the job wrote nothing: the failure happened before
-the script began. In order of likelihood — the working directory of the submission no longer exists,
+`exit=126` is the one worth taking apart, since the script wrote nothing: the failure happened
+before it began. In order of likelihood — the working directory of the submission no longer exists,
 the log file cannot be created, the processor list of `/CPU` names processors unavailable to the
-controller, or the identity of the submitter could not be assumed.
+controller, or the identity of the submitter could not be assumed. The controller says which:
+`%BATCH-E-EXECERR` or `%BATCH-E-EXECSTS` names the step and the error, in the job log if it was
+open already, otherwise in the log of the controller.
 
 Remove the entry when done with it; the log goes with it unless `/KEEP` was given:
 
