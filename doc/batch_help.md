@@ -320,7 +320,7 @@ Removes a queue entry, terminating the job if it is running.
 Format:
 
 ```
-BATCH DELETE entry-list
+BATCH DELETE entry-list [/CONFIRM]
 ```
 
 The list is written as DCL writes one: numbers and ranges separated
@@ -342,6 +342,15 @@ any.
 
 The entry number may also be given with the /ENTRY qualifier, which
 takes precedence over the positional one.
+
+## /CONFIRM
+
+Asks before it goes ahead, when the input is a terminal. Anything but
+a word beginning with Y is a refusal: what DELETE does cannot be
+undone, and a list makes a slip cost more than one entry. Redirected input is taken as
+confirmed -- a question put into a file would wait for a key nobody
+is at hand to press. Without /CONFIRM nothing is asked; /NOCONFIRM
+overrides /CONFIRM wherever it stands.
 
 # RELEASE -- release a held job
 
@@ -553,11 +562,12 @@ Restricts the purge to the queue named.
 
 ## /CONFIRM
 
-Asks before it goes ahead. Anything but a word beginning with Y is a
-refusal: what PURGE does cannot be undone, and silence is not
-consent. Redirected input is taken as confirmed -- a question put
-into a file would wait for a key nobody is at hand to press --
-and /NOCONFIRM says the same explicitly.
+Asks before it goes ahead, when the input is a terminal. Anything but
+a word beginning with Y is a refusal: what PURGE does cannot be
+undone, and silence is not consent. Redirected input is taken as
+confirmed -- a question put into a file would wait for a key nobody
+is at hand to press. Without /CONFIRM nothing is asked; /NOCONFIRM
+overrides /CONFIRM wherever it stands.
 
 # HELP -- display this information
 

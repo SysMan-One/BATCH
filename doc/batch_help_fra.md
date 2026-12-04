@@ -314,7 +314,7 @@ Retire des entrées de la file, en terminant les travaux en cours.
 Format :
 
 ```
-BATCH DELETE liste-d-entrées
+BATCH DELETE liste-d-entrées [/CONFIRM]
 ```
 
 La liste s'écrit comme DCL les écrit : nombres et intervalles séparés
@@ -334,6 +334,14 @@ traitée à la fin du processus et le journal conservé. Dans tout autre
 
 Seuls vos propres travaux peuvent être supprimés ; l'utilisateur
 privilégié peut supprimer n'importe lequel.
+
+## /CONFIRM
+
+Demande avant d'agir, quand l'entrée est un terminal. Tout ce qui
+n'est pas un mot commençant par Y est un refus : ce que fait DELETE ne
+se défait pas, et une liste fait coûter une erreur plus d'une entrée. Une entrée redirigée est
+tenue pour confirmée. Sans /CONFIRM rien n'est demandé ; /NOCONFIRM
+l'emporte sur /CONFIRM où qu'il soit.
 
 # RELEASE -- libérer un travail retenu
 
@@ -528,10 +536,11 @@ Restreint le rangement à la file nommée.
 
 ## /CONFIRM
 
-Demande avant d'agir. Tout ce qui n'est pas un mot commençant par Y
-est un refus : ce que fait PURGE ne se défait pas, et le silence
-n'est pas un consentement. Une entrée redirigée est tenue pour
-confirmée, et /NOCONFIRM le dit explicitement.
+Demande avant d'agir, quand l'entrée est un terminal. Tout ce qui
+n'est pas un mot commençant par Y est un refus : ce que fait PURGE ne
+se défait pas, et le silence n'est pas un consentement. Une entrée redirigée est
+tenue pour confirmée. Sans /CONFIRM rien n'est demandé ; /NOCONFIRM
+l'emporte sur /CONFIRM où qu'il soit.
 
 # HELP -- afficher ces renseignements
 

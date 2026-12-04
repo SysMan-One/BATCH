@@ -449,7 +449,9 @@ qui s'exécute reçoit le signal de fin ; son entrée est traitée quand le proc
 `PURGE` retire les entrées des travaux qui ont fini — le rangement dont a besoin une file qui garde
 ses échecs.
 
-`/CONFIRM` fait demander avant d'agir : ce que `DELETE` et `PURGE` font ne se défait pas.
+`/CONFIRM` fait demander avant d'agir : ce que `DELETE` et `PURGE` font ne se défait pas. La question n'est
+posée que si l'entrée est un terminal ; une entrée redirigée est tenue pour confirmée, et sans `/CONFIRM`
+rien n'est demandé.
 
 ---
 

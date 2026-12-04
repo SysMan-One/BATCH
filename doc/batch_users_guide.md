@@ -995,10 +995,10 @@ Deletes a queue entry, terminating the job if it is executing.
   **/CONFIRM**
 
     Asks before it goes ahead. Anything but a word beginning with Y is a refusal: what DELETE does
-    cannot be undone, and a list makes a slip cost more than one entry. Redirected input is taken as
-    confirmed — a question put into a file would wait for a key nobody is at hand to press — and
-    `/NOCONFIRM` says the same explicitly.
-    The number may also be supplied with the `/ENTRY=` qualifier.
+    cannot be undone, and a list makes a slip cost more than one entry. It asks only when the input
+    is a terminal: redirected input is taken as confirmed — a question put into a file would wait for
+    a key nobody is at hand to press. Without `/CONFIRM` nothing is asked; `/NOCONFIRM` overrides
+    `/CONFIRM` wherever it stands.
 
 ### Description
 
@@ -1148,7 +1148,7 @@ $ batch purge
 | Qualifier | Effect |
 |---|---|
 | `/QUEUE=`*queue* | Restricts the purge to the queue named |
-| `/CONFIRM` | Asks before it goes ahead |
+| `/CONFIRM` | Asks before it goes ahead, when the input is a terminal; without it nothing is asked |
 
 ## BATCH SYNC
 

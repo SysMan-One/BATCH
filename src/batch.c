@@ -1,8 +1,8 @@
 /*
 **++
 **  MODULE:		BATCH.C
-**  IDENT:		X.02-03ECO01
-**  REV:		02.03.01
+**  IDENT:		X.02-03ECO06
+**  REV:		02.03.06
 **
 **  FACILITY:		BATCH
 **
@@ -251,6 +251,11 @@
 **				an IPC$K_SHOW of every entry of everybody) and those of the range acted upon, at
 **				most BATCH$K_MAXJOB requests whatever the width; a range that holds none is
 **				BATCH$_NOENTRANGE. A single number is sent as before (TheWorks 48-109).
+**
+**	 3-DEC-2026	RRL	X.02-03ECO06 S_BATCH$CONFIRM: the question of DELETE and PURGE is asked only with
+**				/CONFIRM and only at a terminal, as the User's Guide says; redirected input is taken as
+**				confirmed. It was asked at any terminal without /CONFIRM, and with /CONFIRM also of a
+**				redirected input (TheWorks 49-75). The usage text gives DELETE its [/CONFIRM].
 **--
 */
 
@@ -290,8 +295,8 @@
 #undef	__REV__
 
 #define	__MODULE__	"BATCH"
-#define	__IDENT__	"X.02-03ECO01"
-#define	__REV__		"02.03.01"
+#define	__IDENT__	"X.02-03ECO06"
+#define	__REV__		"02.03.06"
 
 #define	BATCH$K_MINABBR	2				/* Shortest admissible abbreviation of a qualifier 			*/
 
@@ -492,7 +497,7 @@ static	const char *	s_usage [] = {
 	"                        [/KEEP] [/RESTART] [/CPU=list] [/USER=name]\n",
 	"                        [/RETAIN=ALWAYS|ERROR|NEVER]\n",
 	"  !AZ show [entry] [/ALL] [/FULL] [/EVERYONE] [/PAGE] [/QUEUE=queue]\n",
-	"  !AZ delete <entry-list>\n",
+	"  !AZ delete <entry-list> [/CONFIRM]\n",
 	"  !AZ release <entry-list>\n",
 	"  !AZ sync <entry> [/TIMEOUT=seconds]\n",
 	"  !AZ queue <name> /PAUSE | /RESUME\n",
@@ -2168,10 +2173,11 @@ BATCH$SETENT	l_req;
 **  FUNCTIONAL DESCRIPTION:
 **	Asks whether an irrevocable operation is to go ahead.
 **
-**	The answer is sought only where there is somebody to answer: redirected, the question would go
-**	into a file and the reader would wait for a key nobody is at hand to press. A command in a
-**	script is therefore taken as confirmed, which is what /NOCONFIRM says explicitly and what the
-**	absence of a terminal says by itself.
+**	The question is asked only where /CONFIRM asks for it, and only where there is somebody to
+**	answer: redirected, it would go into a file and the reader would wait for a key nobody is at
+**	hand to press. Redirected input is therefore taken as confirmed; without /CONFIRM the operation
+**	goes ahead unasked, as the User's Guide says, and /NOCONFIRM overrides /CONFIRM wherever
+**	it stands.
 **
 **	Anything but a word beginning with Y is a refusal, the end of input included: the operation
 **	cannot be undone, and silence is not consent.
@@ -2196,10 +2202,7 @@ char	l_ans [16];
 int	l_n = 0;
 char	l_ch;
 
-	if ( a_ctx->cc_noconfirm )
-		return	BATCH$_NORMAL;
-
-	if ( (!a_ctx->cc_confirm) && (!isatty(STDIN_FILENO)) )
+	if ( a_ctx->cc_noconfirm || (!a_ctx->cc_confirm) || (!isatty(STDIN_FILENO)) )
 		return	BATCH$_NORMAL;
 
 	util$put("!AZ [y/N]: ", (const fao_prm_t []) { (fao_prm_t) a_what }, 1);
@@ -3145,8 +3148,8 @@ int		l_i, l_np, l_nq, l_sts, l_isqual, l_verb, l_isset, l_subv;
 			/*
 			**  DELETE takes an entry away and signals a job that may be running: it cannot be
 			**  undone, and a list makes a slip cost more than one entry. The question is asked
-			**  where /CONFIRM asks for it; without the qualifier the command behaves as it always
-			**  has, an established command not being one to change the manners of unasked.
+			**  where /CONFIRM asks for it, at a terminal (s_batch$confirm()); without the
+			**  qualifier the command goes ahead unasked.
 			*/
 			if ( $MATCH_COND(s_batch$confirm("Delete the entries named", &l_ctx), BATCH$_NOTCONF) )
 				{

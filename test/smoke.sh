@@ -1,8 +1,8 @@
 #!/bin/bash
 #++
 #  MODULE:		SMOKE.SH
-#  IDENT:		X.02-03ECO05
-#  REV:			02.03.05
+#  IDENT:		X.02-03ECO06
+#  REV:			02.03.06
 #
 #  FACILITY:		BATCH
 #
@@ -143,6 +143,9 @@
 #
 #	 3-DEC-2026	RRL	X.02-03ECO05 A job of a detached controller lists its descriptors: none is
 #					to be the log of the controller, a socket or a pipe.
+#	 3-DEC-2026	RRL	X.02-03ECO06 PURGE /CONFIRM asks only at a terminal (script(1)): a refusal there
+#					keeps the entry, redirected input is taken as confirmed, and without
+#					/CONFIRM nothing is asked at a terminal either (TheWorks 49-75).
 #--
 #
 
@@ -1568,8 +1571,9 @@ l_check $? "a qualifier is /name or --name, and a lone hyphen is an ordinary val
 
 #
 #  PURGE removes the entries of jobs that have finished and leaves alone what has not. Confirmation
-#  is asked where /CONFIRM asks for it, and anything but a word beginning with Y is a refusal: the
-#  operation cannot be undone, and silence is not consent.
+#  is asked where /CONFIRM asks for it and only at a terminal (script(1) gives it one), and anything
+#  but a word beginning with Y is a refusal: the operation cannot be undone, and silence is not
+#  consent. Redirected input is taken as confirmed: /CONFIRM asks nothing there (X.02-03ECO06).
 #
 #  A controller of its own: the slots of the main one are taken by the long jobs of earlier checks
 mkdir -p "${g_root}/pgrun"
@@ -1592,10 +1596,11 @@ l_wait_for "purgeme .*exit=" show /all
 "${g_batch}" submit "${g_root}/scripts/long.sh" /NAME=purgestay /HOLD >/dev/null 2>&1
 l_wait_for "purgestay" show /all
 
-printf 'n\n' | "${g_batch}" purge /CONFIRM > "${g_root}/pg1.txt" 2>&1
+printf 'n\n' | script -qec "'${g_batch}' purge /QUEUE=nosuchq" /dev/null > "${g_root}/pg0.txt" 2>&1
+printf 'n\n' | script -qec "'${g_batch}' purge /CONFIRM" /dev/null > "${g_root}/pg1.txt" 2>&1
 l_kept=`"${g_batch}" show /all 2>/dev/null | grep -c "purgeme"`
 
-printf 'y\n' | "${g_batch}" purge /CONFIRM > "${g_root}/pg2.txt" 2>&1
+"${g_batch}" purge /CONFIRM < /dev/null > "${g_root}/pg2.txt" 2>&1
 l_gone=`"${g_batch}" show /all 2>/dev/null | grep -c "purgeme"`
 l_stay=`"${g_batch}" show /all 2>/dev/null | grep -c "purgestay"`
 
@@ -1603,9 +1608,11 @@ kill "${l_ppid}" 2>/dev/null
 wait "${l_ppid}" 2>/dev/null
 export BATCH_ROOT="${g_root}"
 
-grep -q "NOTCONF" "${g_root}/pg1.txt" && [ "${l_kept}" = "1" ] \
-	&& grep -q "PURGED" "${g_root}/pg2.txt" && [ "${l_gone}" = "0" ] && [ "${l_stay}" = "1" ]
-l_check $? "PURGE removes what has finished, spares what has not, and honours a refusal"
+! grep -q "y/N" "${g_root}/pg0.txt" \
+	&& grep -q "NOTCONF" "${g_root}/pg1.txt" && [ "${l_kept}" = "1" ] \
+	&& grep -q "PURGED" "${g_root}/pg2.txt" && ! grep -q "y/N" "${g_root}/pg2.txt" \
+	&& [ "${l_gone}" = "0" ] && [ "${l_stay}" = "1" ]
+l_check $? "PURGE removes what has finished, spares what has not, asks nothing at a terminal without /CONFIRM, honours a refusal there with it, asks nothing of redirected input"
 
 #
 #  SET ENTRY alters a queued job in place. The entry keeps its number; the priority, the name and the
